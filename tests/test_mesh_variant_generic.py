@@ -103,3 +103,35 @@ class GenericVariantTests(unittest.TestCase):
             self.assertNotEqual(target.parent,src.parent)
             self.assertIn('LESIZE,ALL,,,2',target.read_text())
             self.assertEqual(src.read_text(),MODEL)
+
+    def test_already_refined_uniform_model(self):
+        raw = MODEL.replace("LESIZE,ALL,,,1", "LESIZE,ALL,,,4")
+        p = plan(raw)
+        self.assertEqual(p.base_divisions,4)
+        self.assertIn("LESIZE,ALL,,,8",refined_text(raw,8))
+        for bad in (1,4,65):
+            with self.assertRaises(ValueError):
+                refined_text(raw,bad)
+
+    def test_verified_variant_can_refine_again(self):
+        from models.mesh_variant import describe_mesh_source
+        base = GenericAudit(1,2,((1,1,0.,0.,0.),),((1,0.,0.,0.),))
+        four = GenericAudit(4,5,base.masses,base.supports)
+        eight = GenericAudit(8,9,base.masses,base.supports)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp);src=folder/'source.apdl';src.write_text(MODEL)
+            with patch('models.mesh_variant.generic.run_audit',side_effect=[base,four]):
+                first,_,_=create_verified_variant(src,4,folder)
+            self.assertEqual(describe_mesh_source(first).divisions,4)
+            self.assertEqual(describe_mesh_source(first).beams,4)
+            with patch('models.mesh_variant.generic.run_audit',side_effect=[four,eight]) as audit:
+                second,_,_=create_verified_variant(first,8,folder)
+            self.assertTrue(audit.call_args_list[0].kwargs["candidate"])
+            self.assertIn("LESIZE,ALL,,,4",first.read_text())
+            self.assertIn("LESIZE,ALL,,,8",second.read_text())
+            self.assertEqual(describe_mesh_source(second).divisions,8)
+            self.assertNotEqual(first.parent,second.parent)
+            self.assertEqual(src.read_text(),MODEL)
+            (second.parent/'original_snapshot.apdl').write_text(MODEL+"! edited\n")
+            with self.assertRaises(ValueError):
+                describe_mesh_source(second)

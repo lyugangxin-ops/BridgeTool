@@ -24,6 +24,7 @@ from models.apdl_generator import (
     build_rails,
     parse_apdl_keypoints,
     read_rail_nodes,
+    rails_from_fe_nodes,
 )
 from models.result_paths import analysis_root, is_convergence_path
 from models.browser_peaks import governing_groups, peak_dots, peak_summary_html
@@ -301,6 +302,7 @@ class ModelGeometryPreview(QWidget):
         self._rst_fe_nodes: tuple[tuple[int, float, float, float], ...] = ()
         self._fe_node_source = ""
         self._load_hover_items: list[tuple[QPointF, float, str]] = []
+        self._force_hover_items: list[tuple[QPointF, float, str]] = []
         self._hovered_load_label: tuple[QPointF, str] | None = None
 
     def set_inspection(self, inspection: ModelInspection | None) -> None:
@@ -308,6 +310,7 @@ class ModelGeometryPreview(QWidget):
         self.clear_rst_fe_nodes()
         self._hovered_load_label = None
         self._load_hover_items = []
+        self._force_hover_items = []
         self.clear_beam_selection()
         self.reset_view()
         self.update()
@@ -335,6 +338,7 @@ class ModelGeometryPreview(QWidget):
         self._lm71_preview = None
         self._load_case = load_case
         self._load_snapshot = snapshot
+        self._hovered_load_label = None
         self.update()
 
     def set_lm71_preview(self, state) -> None:
@@ -362,6 +366,7 @@ class ModelGeometryPreview(QWidget):
         self._fe_node_source = source if self._rst_fe_nodes else ""
         self._hovered_load_label = None
         self._load_hover_items = []
+        self._force_hover_items = []
         self.update()
 
     def clear_rst_fe_nodes(self) -> None:
@@ -374,6 +379,7 @@ class ModelGeometryPreview(QWidget):
         self._load_case = None
         self._load_snapshot = None
         self._load_hover_items = []
+        self._force_hover_items = []
         self._hovered_load_label = None
         self.update()
 
@@ -419,15 +425,19 @@ class ModelGeometryPreview(QWidget):
             hovered: tuple[QPointF, str] | None = None
             best_distance_sq: float | None = None
 
-            for point, radius, label in self._load_hover_items:
-                dx = position.x() - point.x()
-                dy = position.y() - point.y()
-                distance_sq = dx * dx + dy * dy
-                if distance_sq <= radius * radius and (
-                    best_distance_sq is None or distance_sq < best_distance_sq
-                ):
-                    best_distance_sq = distance_sq
-                    hovered = (point, label)
+            # A loaded node takes precedence over an ordinary FE dot or wheel.
+            for items in (self._force_hover_items, self._load_hover_items):
+                for point, radius, label in items:
+                    dx = position.x() - point.x()
+                    dy = position.y() - point.y()
+                    distance_sq = dx * dx + dy * dy
+                    if distance_sq <= radius * radius and (
+                        best_distance_sq is None or distance_sq < best_distance_sq
+                    ):
+                        best_distance_sq = distance_sq
+                        hovered = (point, label)
+                if hovered is not None:
+                    break
 
             if hovered != self._hovered_load_label:
                 self._hovered_load_label = hovered
@@ -585,6 +595,7 @@ class ModelGeometryPreview(QWidget):
             )
 
         self._load_hover_items = []
+        self._force_hover_items = []
 
         segments = []
         for start, end in self.inspection.lines:
@@ -679,53 +690,15 @@ class ModelGeometryPreview(QWidget):
                 # konstant und ändert sich daher nicht beim Zoomen.
                 node_marker_radius = 5.0
                 node_hover_radius = 12.0
+                loaded_points = []
                 for node in snapshot.node_loads:
-                    point = world_screen(
-                        node.x_m,
-                        node.y_m,
-                        node.z_m,
-                    )
-                    painter.setPen(Qt.NoPen)
-                    painter.setBrush(QColor("#C8102E"))
-                    painter.drawEllipse(point, node_marker_radius, node_marker_radius)
-                    node_reference = node.reference
-                    if self._rst_fe_nodes:
-                        tolerance_sq = 1e-10
-                        best_node_id = None
-                        best_distance_sq = None
-                        for candidate_id, nx, ny, nz in self._rst_fe_nodes:
-                            distance_sq = (
-                                (nx - node.x_m) ** 2
-                                + (ny - node.y_m) ** 2
-                                + (nz - node.z_m) ** 2
-                            )
-                            if (
-                                best_distance_sq is None
-                                or distance_sq < best_distance_sq
-                            ):
-                                best_distance_sq = distance_sq
-                                best_node_id = candidate_id
-
-                        if (
-                            best_node_id is not None
-                            and best_distance_sq is not None
-                            and best_distance_sq <= tolerance_sq
-                        ):
-                            node_reference = f"Node {best_node_id}"
-
-                    self._load_hover_items.append(
-                        (
-                            point,
-                            node_hover_radius,
-                            (
-                                f"{node_reference}  |  "
-                                f"{abs(node.fz_kN):.0f} kN  |  "
-                                f"x={node.x_m:.3f}, "
-                                f"y={node.y_m:.3f}, "
-                                f"z={node.z_m:.3f} m"
-                            ),
-                        )
-                    )
+                    point = world_screen(node.x_m, node.y_m, node.z_m)
+                    loaded_points.append((point, node))
+                    self._force_hover_items.append((
+                        point, node_hover_radius,
+                        f"{node.reference} | FZ = {node.fz_kN:+.2f} kN | "
+                        f"x={node.x_m:.3f}, y={node.y_m:.3f}, z={node.z_m:.3f} m"
+                    ))
 
                 # Achsen oberhalb der Schiene darstellen und mit den
                 # tatsächlich belasteten Stationen verbinden.
@@ -759,6 +732,8 @@ class ModelGeometryPreview(QWidget):
                     max(6.5, label_font.pointSizeF() - 0.8)
                 )
 
+                badge_rects = []
+
                 def draw_value_badge(
                     center_x: float,
                     center_y: float,
@@ -766,6 +741,7 @@ class ModelGeometryPreview(QWidget):
                     pen_color: QColor,
                     fill_color: QColor,
                     font: QFont,
+                    *, avoid_overlap=False,
                 ) -> None:
                     painter.save()
                     painter.setFont(font)
@@ -779,6 +755,12 @@ class ModelGeometryPreview(QWidget):
                         box_w,
                         box_h,
                     )
+                    rect.moveLeft(max(2.0, min(rect.left(), self.width() - rect.width() - 2)))
+                    rect.moveTop(max(2.0, min(rect.top(), self.height() - rect.height() - 2)))
+                    if avoid_overlap and any(rect.intersects(other) for other in badge_rects):
+                        painter.restore()
+                        return
+                    badge_rects.append(rect)
                     painter.setPen(QPen(pen_color, 0.8))
                     painter.setBrush(fill_color)
                     painter.drawRoundedRect(rect, 4.0, 4.0)
@@ -1291,8 +1273,22 @@ class ModelGeometryPreview(QWidget):
                                     (share, node_point)
                                 )
 
-                    # Knotenlasten werden nicht dauerhaft angezeigt.
-                    # Sie erscheinen nur beim Überfahren des belasteten roten Punktes.
+                # Draw points above the train; show actual nodal values when
+                # adjacent projected stations have enough space for labels.
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor("#C8102E"))
+                for point, node in loaded_points:
+                    painter.drawEllipse(point, node_marker_radius, node_marker_radius)
+                rail = load_case.rails[0]
+                dx = min(b-a for a,b in zip(rail.stations, rail.stations[1:]))
+                a = world_screen(rail.stations[0], rail.y, rail.z)
+                b = world_screen(rail.stations[0]+dx, rail.y, rail.z)
+                if math.hypot(a.x()-b.x(), a.y()-b.y()) >= 40:
+                    for point, node in loaded_points:
+                        if 0 <= point.x() <= self.width() and 0 <= point.y() <= self.height():
+                            draw_value_badge(point.x(), point.y()+17,
+                                f"{node.fz_kN:.2f} kN", QColor("#C8102E"),
+                                QColor(255,255,255,235), small_label_font, avoid_overlap=True)
 
                 if self._hovered_load_label is not None:
                     hover_point, hover_text = self._hovered_load_label
@@ -1351,6 +1347,8 @@ class ModelGeometryPreview(QWidget):
                     QPointF(legend_x + 12.0, legend_y + 42.0),
                     "möglicher Lastknoten",
                 )
+                painter.drawText(QPointF(legend_x, legend_y + 61.0),
+                    f"FE: {load_case.node_source}" if load_case.node_source != "APDL-Vorschau" else "APDL-Vorschau (Keypoints)")
 
                 # Zustandsangabe nicht mehr direkt im Modellbild zeichnen,
                 # damit sie nicht mit den Bedienhinweisen überlappt.
@@ -1368,7 +1366,7 @@ class ModelGeometryPreview(QWidget):
             for node in state.node_loads:
                 pt = world_screen(node.x_m, node.y_m, node.z_m)
                 painter.drawEllipse(pt, 3.5, 3.5)
-                self._load_hover_items.append((pt, 8.0, f"FZ = {node.fz_kN:.2f} kN · x = {node.x_m:.3f} m (Vorschau)"))
+                self._force_hover_items.append((pt, 10.0, f"{node.reference} | FZ = {node.fz_kN:+.2f} kN | x={node.x_m:.3f}, y={node.y_m:.3f}, z={node.z_m:.3f} m"))
 
             def arrow(x, height, color):
                 start = world_screen(x, y, z-height)
@@ -1396,6 +1394,7 @@ class ModelGeometryPreview(QWidget):
             painter.drawText(QRectF(self.width()-225, 15, 215, 22), Qt.AlignLeft, f"Einzellast: {LM71_P:g} kN")
             painter.drawText(QRectF(self.width()-225, 35, 215, 22), Qt.AlignLeft, f"Streckenlast: {LM71_Q:g} kN/m")
             painter.drawText(QRectF(self.width()-225, 55, 215, 22), Qt.AlignLeft, "Rot: belastete Knoten")
+            painter.drawText(QRectF(self.width()-225, 75, 215, 22), Qt.AlignLeft, state.node_source)
             if self._hovered_load_label is not None:
                 pt, label = self._hovered_load_label
                 painter.drawText(pt + QPointF(8, -8), label)
@@ -2616,6 +2615,7 @@ class BridgeToolWindow(QMainWindow):
         self._mesh_preview_timer.setInterval(300)
         self._mesh_preview_timer.timeout.connect(self._auto_load_model_mesh)
         self._real_mesh_source = ""
+        self._real_mesh_identity = None
         self._mesh_preview_status = ""
 
         self._modal_result_directory = ""
@@ -5428,6 +5428,7 @@ class BridgeToolWindow(QMainWindow):
         info: ModelInspection | None,
     ) -> None:
         self._real_mesh_source = ""
+        self._real_mesh_identity = None
         self._mesh_preview_status = ""
         for preview in self._model_preview_widgets:
             preview.set_inspection(info)
@@ -5473,6 +5474,14 @@ class BridgeToolWindow(QMainWindow):
     ) -> None:
         """Übernimmt exakt die FE-Knoten des aktuellen Modells."""
         self._real_mesh_source = source if nodes else ""
+        self._real_mesh_identity = None
+        if nodes:
+            path = Path(self.bridge_model_edit.text().strip()).resolve()
+            try:
+                self._real_mesh_identity = (path, hashlib.sha256(path.read_bytes()).hexdigest())
+            except OSError:
+                nodes = ()
+                self._real_mesh_source = ""
         for preview in self._model_preview_widgets:
             preview.set_rst_fe_nodes(nodes, source=source)
         if nodes:
@@ -5485,6 +5494,38 @@ class BridgeToolWindow(QMainWindow):
                     item.setToolTip(0, label)
                     break
             self.set_mesh_preview_status(label)
+        QTimer.singleShot(0, self._refresh_real_load_previews)
+
+    def _mesh_nodes_for_preview(self, path):
+        if not self._real_mesh_identity:
+            return (), "APDL-Vorschau"
+        try:
+            path = Path(path).resolve()
+            identity = (path, hashlib.sha256(path.read_bytes()).hexdigest())
+            if identity == self._real_mesh_identity:
+                return self.model_geometry_preview._rst_fe_nodes, self._real_mesh_source
+        except OSError:
+            pass
+        return (), "APDL-Vorschau"
+
+    def _refresh_real_load_previews(self):
+        if getattr(self, "_queue_closing", False):
+            return
+        if getattr(self, "_load_visualization_case", None) is not None:
+            old_time = self._load_visualization_case.dt_s * self.load_slider.value()
+            self._invalidate_load_visualization()
+            self._prepare_load_visualization(quiet=True)
+            if self._load_visualization_case is not None:
+                self.load_slider.setValue(round(old_time/self._load_visualization_case.dt_s))
+        if hasattr(self, "load_catalog_page") and self.preview_stack.currentWidget() is self.load_catalog_page:
+            case = self._catalog_case
+            step = self.catalog_slider.value()
+            old_time = step * case.dt_s if case is not None else None
+            self._show_catalog_load(getattr(self, "_catalog_load_key", "A1"))
+            if old_time is not None and self._catalog_case is not None:
+                self.catalog_slider.setValue(round(old_time/self._catalog_case.dt_s))
+            elif old_time is None and self._catalog_lm71_positions:
+                self.catalog_slider.setValue(step)
 
     def _build_shared_model_preview_card(
         self,
@@ -5956,7 +5997,7 @@ class BridgeToolWindow(QMainWindow):
                 "d": f"{params['d']:g} m" if params else f"{self.hslm_b_spacing_spin.value():g} m",
                 "P": f"{axles[0][1]:g} kN", "axles": str(len(axles)), "speed": f"{speed:g} km/h"}
         preview.set_train_info(info)
-        preview.setToolTip(" · ".join(f"{k}: {v}" for k,v in info.items()) if key != "LM71" else "4 × 250 kN · q = 80 kN/m · d = 1,6 m · charakteristische Lasten")
+        preview.setToolTip("")
         path = Path(self.bridge_model_edit.text().strip())
         track = self.track_combo.currentData()
         try:
@@ -5970,8 +6011,14 @@ class BridgeToolWindow(QMainWindow):
                 main = self.model_geometry_preview
                 if main.inspection is inspection and main._rst_fe_nodes:
                     preview.set_rst_fe_nodes(main._rst_fe_nodes, source=main._fe_node_source)
+            fe_nodes, node_source = self._mesh_nodes_for_preview(path)
+            if not fe_nodes:
+                preview.clear_rst_fe_nodes()
+            self._catalog_fe_nodes = fe_nodes
+            self._catalog_node_source = node_source
             if key == "LM71":
-                rails = build_rails(parse_apdl_keypoints(path), resolve_rail_coordinates(path, track))
+                coordinates = resolve_rail_coordinates(path, track)
+                rails = rails_from_fe_nodes(fe_nodes, coordinates) if fe_nodes else build_rails(parse_apdl_keypoints(path), coordinates)
                 self._catalog_lm71_rails = tuple(rails)
                 self._catalog_lm71_positions = tuple(scan_positions(rails[0].stations, 0.25))
                 maximum = len(self._catalog_lm71_positions)-1
@@ -5984,7 +6031,8 @@ class BridgeToolWindow(QMainWindow):
                     "track": track, "speed_kmh": speed, "time_step_mode": settings["time_step_mode"],
                     "spatial_substeps": settings["spatial_substeps"], "max_dt_s": settings["max_dt_s"],
                     "manual_dt_s": settings["manual_dt_s"], "hslm_b_axles": self.hslm_b_axles_spin.value(),
-                    "hslm_b_spacing_m": self.hslm_b_spacing_spin.value(), "hslm_b_load_kN": self.hslm_b_load_spin.value()})
+                    "hslm_b_spacing_m": self.hslm_b_spacing_spin.value(), "hslm_b_load_kN": self.hslm_b_load_spin.value()},
+                    fe_nodes=fe_nodes, node_source=node_source)
                 maximum = self._catalog_case.max_step
                 initial = 0
             self.catalog_slider.blockSignals(True)
@@ -6014,7 +6062,7 @@ class BridgeToolWindow(QMainWindow):
             self.catalog_position.setText(f"Schritt {step}/{case.max_step} · t = {state.time_s:.4f} s · n = {state.active_axles}")
         elif self._catalog_lm71_positions:
             x = self._catalog_lm71_positions[step]
-            self.load_catalog_preview.set_lm71_preview(lm71_preview(self._catalog_lm71_rails, x))
+            self.load_catalog_preview.set_lm71_preview(lm71_preview(self._catalog_lm71_rails, x, fe_nodes=self._catalog_fe_nodes, node_source=self._catalog_node_source))
             self.catalog_position.setText(f"x₁ = {x:.2f} m · charakteristische Lasten")
 
     def _step_catalog_position(self, delta):
@@ -8438,7 +8486,7 @@ class BridgeToolWindow(QMainWindow):
         self._update_analysis_scope_controls()
 
     def _create_mesh_variant(self) -> None:
-        from models.mesh_variant import source_text, preview_counts
+        from models.mesh_variant import describe_mesh_source
         from models.mapdl_runner import bridge_tool_mapdl_is_running, clear_bridge_tool_analysis_stop
         from mesh_variant_dialog import MeshVariantProgress, MeshVariantSelection
         if not self._analysis_edit_allowed() or self._analysis_queue_workers_busy() or bridge_tool_mapdl_is_running():
@@ -8449,11 +8497,13 @@ class BridgeToolWindow(QMainWindow):
             return
         model = Path(self.bridge_model_edit.text().strip())
         try:
-            counts = preview_counts(source_text(model))
+            mesh_source = describe_mesh_source(model)
+            if mesh_source.divisions >= 64:
+                raise ValueError("Maximale Zielteilung: 64 Elemente je Linie.")
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "FE-Netz", str(error))
             return
-        selection = MeshVariantSelection(self, original_beams=counts[0], original_nodes=counts[1])
+        selection = MeshVariantSelection(self, original_beams=mesh_source.beams, original_nodes=mesh_source.nodes, current_divisions=mesh_source.divisions)
         if selection.exec() != QDialog.Accepted:
             selection.deleteLater()
             return
@@ -9565,23 +9615,29 @@ class BridgeToolWindow(QMainWindow):
             "hslm_b_load_kN": float(self.hslm_b_load_spin.value()),
         }
 
-    def _prepare_load_visualization(self) -> None:
+    def _prepare_load_visualization(self, *, quiet=False) -> None:
         """Erzeugt die solverunabhängige Lastkinematik und zeigt Schritt 0."""
         try:
-            load_case = build_load_case(
-                self._load_visualization_parameters()
-            )
+            parameters = self._load_visualization_parameters()
+            fe_nodes, node_source = self._mesh_nodes_for_preview(parameters["bridge_model"])
+            load_case = build_load_case(parameters, fe_nodes=fe_nodes, node_source=node_source)
         except Exception as error:
-            self._show_compact_message(
-                QMessageBox.Warning,
-                "Lastaufbringung",
-                f"Die Lastaufbringung konnte nicht vorbereitet werden:\n{error}",
-            )
+            if quiet:
+                self.load_step_label.setText("Lastvorschau nicht verfügbar")
+                self.load_step_label.setToolTip(str(error))
+                self.append_log(f"Lastvorschau nicht verfügbar: {error}")
+            else:
+                self._show_compact_message(
+                    QMessageBox.Warning,
+                    "Lastaufbringung",
+                    f"Die Lastaufbringung konnte nicht vorbereitet werden:\n{error}",
+                )
             return
 
         self.load_timer.stop()
         self.load_play_button.setText("▶")
         self._load_visualization_case = load_case
+        self.load_step_label.setToolTip(load_case.node_source)
 
         self.load_slider.blockSignals(True)
         self.load_slider.setRange(0, load_case.max_step)
@@ -10559,6 +10615,14 @@ class BridgeToolWindow(QMainWindow):
             rail_coordinates = resolve_rail_coordinates(model_path, track)
         except APDLGeneratorError:
             return None, "Gleise prüfen"
+
+        nodes, node_source = self._mesh_nodes_for_preview(model_path)
+        if nodes:
+            try:
+                stations = rails_from_fe_nodes(nodes, rail_coordinates)[0].stations
+                return min(b-a for a,b in zip(stations, stations[1:])), f"reale FE-Schienenknoten ({node_source})"
+            except APDLGeneratorError:
+                return None, "FE-Schienenknoten prüfen"
 
         tolerance = 1e-4
         output_dir_edit = getattr(self, "output_dir_edit", None)

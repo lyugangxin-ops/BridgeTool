@@ -375,6 +375,26 @@ def read_rail_nodes(
                 )
             grouped[rail_index].append((node_id, x, y, z))
 
+    return _validated_rail_groups(grouped, rail_coordinates, coordinate_tolerance)
+
+
+def rails_from_fe_nodes(
+    nodes: Iterable[tuple[int, float, float, float]],
+    rail_coordinates: Sequence[tuple[float, float]],
+    coordinate_tolerance: float = 1e-4,
+) -> list[Rail]:
+    """Use exactly the solver's rail-node selection tolerance and validation."""
+    grouped = {i: [] for i in range(1, len(rail_coordinates) + 1)}
+    for node_id, x, y, z in nodes:
+        if node_id <= 0 or not all(math.isfinite(v) for v in (x, y, z)):
+            raise APDLGeneratorError("Ungültige FE-Knotenwerte.")
+        for i, (ry, rz) in enumerate(rail_coordinates, 1):
+            if abs(y - ry) <= coordinate_tolerance and abs(z - rz) <= coordinate_tolerance:
+                grouped[i].append((node_id, x, y, z))
+    return _validated_rail_groups(grouped, rail_coordinates, coordinate_tolerance)
+
+
+def _validated_rail_groups(grouped, rail_coordinates, coordinate_tolerance):
     rails: list[Rail] = []
     for rail_index, (expected_y, expected_z) in enumerate(
         rail_coordinates, start=1

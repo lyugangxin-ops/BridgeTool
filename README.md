@@ -1,6 +1,6 @@
 # BridgeTool
 
-**Version 3.4.24** · Gangxin Lyu
+**Version 3.4.25** · Gangxin Lyu
 
 Python-Anwendung zur automatisierten Erzeugung und Auswertung dynamischer Lastfälle für Eisenbahnbrücken unter Hochgeschwindigkeitsverkehr.
 
@@ -34,6 +34,13 @@ Die beiden 30-m-Testmodelle im Hauptordner prüfen die Gleiserkennung bei unters
 Das ursprüngliche IBB-Referenzmodell und die Forschungsdaten werden nicht über dieses Repository verteilt. Bei bestehender Zugangsberechtigung kann das Modell separat geladen werden. Für andere Modelle sind die Kontrollpunkte, Dämpfung und Berechnungsparameter neu zu prüfen.
 
 Die automatisierte Gleiserkennung ist auf gerade, durchgehende Schienenlinien parallel zur globalen X-Achse mit expliziter K-/L-Geometrie ausgelegt. Das bisher verwendete Einheitensystem ist m, kN, t, s, mit positiver Z-Richtung nach unten.
+
+## Version 3.4.25
+
+- Bereits geprüfte Netzvarianten und geeignete Modelle mit einheitlicher LESIZE-Teilung können weiter verfeinert werden (Zielteilung größer als aktuell, höchstens 64). Das bestehende Netz und die neue Variante werden separat in MAPDL geprüft; die ursprüngliche APDL-Datei bleibt unverändert.
+- HSLM- und LM71-Vorschau verwenden verfügbare echte FE-Schienenknoten samt Node-ID; dieselbe Stationsinterpolation wie in der Berechnung. Ohne FE-Export bleibt die Keypoint-Vorschau eindeutig gekennzeichnet.
+- Belastete Knoten haben Vorrang bei der Mausabfrage (Node-ID, FZ, XYZ). Bei ausreichendem Zoom werden Knotenkräfte direkt angezeigt; Achslast und Knotenkraft bleiben unterscheidbar.
+- Keine Änderung am Solververfahren oder gespeicherten Ergebnissen. Reale MAPDL-Ausführung mit lokaler Lizenz bleibt erforderlich.
 
 ## Version 3.4.24
 

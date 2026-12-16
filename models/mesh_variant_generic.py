@@ -44,6 +44,7 @@ class GenericPlan:
     mesh_line: int
     mass_lines: tuple[int, ...]
     support_lines: tuple[int, ...]
+    base_divisions: int = 1
 
 
 def plan(text: str) -> GenericPlan:
@@ -51,6 +52,7 @@ def plan(text: str) -> GenericPlan:
     points, beam_lines, types = set(), [], {}
     mass_lines, support_lines = [], []
     mesh_line = None
+    base_divisions = 1
     meshed = False
     last = ""
     axes = set()
@@ -70,8 +72,9 @@ def plan(text: str) -> GenericPlan:
         cmd, args = fields[0], fields[1:]
         try:
             if cmd == "LESIZE":
-                if meshed or mesh_line is not None or not prep or last != "ALLSEL" or args != ["ALL", "", "", "1"]:
-                    fail(i, "Erwartet wird ein einheitliches LESIZE,ALL,,,1 nach ALLSEL,ALL.")
+                if meshed or mesh_line is not None or not prep or last != "ALLSEL" or len(args) != 4 or args[:3] != ["ALL", "", ""]:
+                    fail(i, "Erwartet wird ein einheitliches LESIZE,ALL,,,NDIV nach ALLSEL,ALL.")
+                base_divisions = _positive_id(args[3])
                 mesh_line = i
             elif cmd == "LMESH":
                 if meshed or mesh_line is None or last != "LESIZE" or args != ["ALL"]:
@@ -157,13 +160,13 @@ def plan(text: str) -> GenericPlan:
         raise ValueError("Netzverfeinerung benötigt ein eigenständiges K/L-Balkenmodell mit LESIZE und LMESH.")
     if len(set(beam_lines)) != len(beam_lines) or len(mt) > 1:
         raise ValueError("Doppelte Linien oder mehrere MASS21-Typen werden nicht automatisch verfeinert.")
-    return GenericPlan(len(beam_lines), mt[0] if mt else None, mesh_line, tuple(mass_lines), tuple(support_lines))
+    return GenericPlan(len(beam_lines), mt[0] if mt else None, mesh_line, tuple(mass_lines), tuple(support_lines), base_divisions)
 
 
 def refined_text(text, divisions):
     p = plan(text)
-    if type(divisions) is not int or not 2 <= divisions <= 4:
-        raise ValueError("Bitte 2 bis 4 Elemente je geometrischer Linie wählen.")
+    if type(divisions) is not int or not p.base_divisions < divisions <= 64:
+        raise ValueError("Bitte eine größere Zielteilung (max. 64) wählen.")
     result = []
     for i, line in enumerate(text.splitlines()):
         if i == p.mesh_line:
@@ -253,8 +256,9 @@ def read_audit(folder, p):
     return GenericAudit(int(beams),int(nodes),tuple(masses),tuple(supports))
 
 
-def compare(base, candidate, p, divisions):
-    if base.beams!=p.beams or candidate.beams!=p.beams*divisions or candidate.nodes<=base.nodes:
+def compare(base, candidate, p, divisions, *, current_divisions=None):
+    current_divisions = p.base_divisions if current_divisions is None else current_divisions
+    if base.beams!=p.beams*current_divisions or candidate.beams!=p.beams*divisions or candidate.nodes<=base.nodes:
         raise ValueError("Die tatsächliche Netzteilung stimmt nicht mit dem Soll überein.")
     if len(base.masses)!=len(p.mass_lines) or Counter(base.masses)!=Counter(candidate.masses):
         raise ValueError("MASS21-Anbindungen oder Attribute unterscheiden sich.")

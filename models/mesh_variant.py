@@ -36,14 +36,15 @@ def source_text(path: Path) -> str:
 def preview_counts(text: str) -> tuple[int, int | None]:
     if digest(text) == SOURCE_SHA:
         return 1401, 2421
-    return generic.plan(text).beams, None
+    p = generic.plan(text)
+    return p.beams * p.base_divisions, None
 
 
 def refined_text(text: str, divisions: int) -> str:
     if digest(text) != SOURCE_SHA:
         return generic.refined_text(text, divisions)
-    if type(divisions) is not int or not 2 <= divisions <= 4:
-        raise ValueError('Bitte 2 bis 4 Elemente je geometrischer Linie wählen.')
+    if type(divisions) is not int or not 2 <= divisions <= 64:
+        raise ValueError('Bitte 2 bis 64 Elemente je geometrischer Linie wählen.')
     lines = text.splitlines()
     mesh = next(i for i, line in enumerate(lines) if line == 'LMESH,ALL,,')
     if lines[mesh-1] != 'LESIZE,ALL, , ,1,,,,,':
@@ -112,8 +113,8 @@ def read_audit(path: Path) -> MeshAudit:
     return MeshAudit(beams,nodes,masses)
 
 
-def compare_audits(base: MeshAudit, new: MeshAudit, divisions: int) -> None:
-    if base.beams != 1401 or new.beams != base.beams * divisions or new.nodes <= base.nodes:
+def compare_audits(base: MeshAudit, new: MeshAudit, divisions: int, *, current_divisions=1) -> None:
+    if base.beams != 1401 * current_divisions or new.beams != 1401 * divisions or new.nodes <= base.nodes:
         raise ValueError('Die tatsächliche Netzteilung stimmt nicht mit dem Soll überein.')
     if len(base.masses)!=32 or len(new.masses)!=32 or Counter(base.masses)!=Counter(new.masses):
         raise ValueError('MASS21-Positionen oder Attribute unterscheiden sich vom Original. Netzvariante wird nicht freigegeben.')
@@ -134,9 +135,43 @@ def run_audit(model: Path, folder: Path) -> MeshAudit:
     return read_audit(folder/'mesh_audit.csv')
 
 
+@dataclass(frozen=True)
+class MeshSource:
+    seed: str
+    current: str
+    divisions: int
+    beams: int
+    nodes: int | None
+    generated: bool = False
+
+
+def describe_mesh_source(path: Path) -> MeshSource:
+    path = path.resolve()
+    if path.name == VARIANT:
+        validate_variant_context(path, path.parent)
+        data = json.loads((path.parent / MANIFEST).read_text(encoding="utf-8"))
+        seed = source_text(path.parent / "original_snapshot.apdl")
+        current = path.read_text(encoding="utf-8-sig")
+        divisions = data["divisions"]
+        if (type(divisions) is not int or digest(seed) != data["source_sha256"]
+                or refined_text(seed, divisions) != current):
+            raise ValueError("Netzvariante oder ursprünglicher Modellsnapshot wurde verändert.")
+        line_count = 1401 if digest(seed) == SOURCE_SHA else generic.plan(seed).beams
+        if data["beams"] != line_count * divisions or not isinstance(data["nodes"], int) or data["nodes"] <= 0:
+            raise ValueError("Netzmanifest enthält ungültige Element- oder Knotenzahlen.")
+        return MeshSource(seed, current, divisions, data["beams"], data["nodes"], True)
+    seed = source_text(path)
+    beams, nodes = preview_counts(seed)
+    divisions = 1 if digest(seed) == SOURCE_SHA else generic.plan(seed).base_divisions
+    return MeshSource(seed, seed, divisions, beams, nodes)
+
+
 def create_verified_variant(source: Path, divisions: int, parent: Path) -> tuple[Path,MeshAudit,MeshAudit]:
     source=source.resolve()
-    text=source_text(source)
+    context=describe_mesh_source(source)
+    if type(divisions) is not int or not context.divisions < divisions <= 64:
+        raise ValueError("Bitte eine größere Zielteilung (max. 64) wählen.")
+    text=context.seed
     plan = None if digest(text) == SOURCE_SHA else generic.plan(text)
     candidate=refined_text(text,divisions)
     parent=parent.resolve()
@@ -148,19 +183,21 @@ def create_verified_variant(source: Path, divisions: int, parent: Path) -> tuple
     # Keep a snapshot so the audit and candidate use exactly the same source.
     original=folder/'original_snapshot.apdl'
     original.write_text(text,encoding='utf-8')
+    current=folder/'current_snapshot.apdl'
+    current.write_text(context.current, encoding='utf-8')
     try:
         if plan is None:
-            base=run_audit(original,folder/'audit_original')
+            base=run_audit(current,folder/'audit_original')
             new=run_audit(pending,folder/'audit_variante')
-            compare_audits(base,new,divisions)
+            compare_audits(base,new,divisions,current_divisions=context.divisions)
         else:
-            base=generic.run_audit(text,folder/'audit_original',plan)
+            base=generic.run_audit(context.current,folder/'audit_original',plan,candidate=context.generated)
             new=generic.run_audit(candidate,folder/'audit_variante',plan,candidate=True)
-            generic.compare(base,new,plan,divisions)
+            generic.compare(base,new,plan,divisions,current_divisions=context.divisions)
         target=folder/VARIANT
         pending.rename(target)
         meta={'original':str(source),'source_sha256':digest(text),'model_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),
-              'divisions':divisions,'original_beams':base.beams,'beams':new.beams,'original_nodes':base.nodes,'nodes':new.nodes,
+              'divisions':divisions,'previous_divisions':context.divisions,'original_beams':base.beams,'beams':new.beams,'original_nodes':base.nodes,'nodes':new.nodes,
               'mass_count':len(new.masses),'mass_positions_attributes_equal':True,
               'support_positions_equal':bool(plan is not None),
               'support_constraint_count':len(plan.support_lines) if plan is not None else None}

@@ -12,6 +12,7 @@ from models.apdl_generator import (
     Axle,
     Rail,
     build_rails,
+    rails_from_fe_nodes,
     choose_time_step,
     hslm_a_axles,
     hslm_b_axles,
@@ -58,7 +59,7 @@ class NodeLoad:
         # in MAPDL. Die Last wird trotzdem auf den echten FE-Knoten an
         # genau dieser XYZ-Koordinate selektiert.
         return (
-            "MAPDL-Node @ "
+            "APDL-Vorschau @ "
             f"({self.x_m:.3f}, {self.y_m:.3f}, {self.z_m:.3f})"
         )
 
@@ -97,6 +98,7 @@ class LoadCase:
     x_start_m: float
     x_end_m: float
     explicit_nodes: tuple[tuple[int, float, float, float], ...] = ()
+    node_source: str = "APDL-Vorschau"
 
     @property
     def number_of_steps(self) -> int:
@@ -134,7 +136,7 @@ class LoadCase:
             )
             shares = tuple(
                 StationShare(x_m=x, force_kN=value)
-                for x, value in sorted(positive_distribution.items())
+                for x, value in sorted(positive_distribution.items()) if abs(value) >= 1e-12
             )
 
             axle_states.append(
@@ -159,31 +161,15 @@ class LoadCase:
                     )
 
         node_loads: list[NodeLoad] = []
+        explicit_node_map = {nid: (x, y, z) for nid, x, y, z in self.explicit_nodes}
         for (rail_index, s_index), fz in sorted(accumulated.items()):
             if abs(fz) < 1e-12:
                 continue
             rail = self.rails[rail_index - 1]
             x = rail.stations[s_index - 1]
-            explicit_node_map = {
-                node_id: (nx, ny, nz)
-                for node_id, nx, ny, nz in self.explicit_nodes
-            }
-            node_loads.append(
-                NodeLoad(
-                    rail_index=rail_index,
-                    station_index=s_index,
-                    x_m=x,
-                    y_m=rail.y,
-                    z_m=rail.z,
-                    fz_kN=fz,
-                    mapdl_node_id=_match_explicit_node_id(
-                        explicit_node_map,
-                        x,
-                        rail.y,
-                        rail.z,
-                    ),
-                )
-            )
+            node_id = rail.node_ids[s_index - 1] if rail.node_ids else None
+            xyz = explicit_node_map.get(node_id, (x, rail.y, rail.z))
+            node_loads.append(NodeLoad(rail_index, s_index, *xyz, fz, node_id))
 
         return LoadSnapshot(
             step=step,
@@ -272,7 +258,7 @@ def _resolve_axles(parameters: Mapping[str, object]) -> list[Axle]:
     return hslm_a_axles(train)
 
 
-def build_load_case(parameters: Mapping[str, object]) -> LoadCase:
+def build_load_case(parameters: Mapping[str, object], *, fe_nodes=(), node_source="MAPDL") -> LoadCase:
     """Erzeugt die Lastkinematik aus den aktuellen GUI-Parametern."""
     model_path = Path(str(parameters.get("bridge_model", ""))).expanduser()
     if not model_path.is_file():
@@ -283,10 +269,13 @@ def build_load_case(parameters: Mapping[str, object]) -> LoadCase:
         raise APDLGeneratorError("Die Geschwindigkeit muss positiv sein.")
 
     track = str(parameters.get("track", "track1"))
-    model = parse_apdl_keypoints(model_path)
-    rails = build_rails(model, resolve_rail_coordinates(model_path, track))
+    coordinates = resolve_rail_coordinates(model_path, track)
+    fe_nodes = tuple(fe_nodes)
+    if fe_nodes:
+        rails = rails_from_fe_nodes(fe_nodes, coordinates)
+    else:
+        rails = build_rails(parse_apdl_keypoints(model_path), coordinates)
     axles = _resolve_axles(parameters)
-    explicit_nodes_map = _parse_explicit_apdl_nodes(model_path)
 
     default_substeps, default_max_dt_s = _profile(
         str(parameters.get("calculation_mode", "fine"))
@@ -327,8 +316,6 @@ def build_load_case(parameters: Mapping[str, object]) -> LoadCase:
         axles=tuple(axles),
         x_start_m=x_start,
         x_end_m=x_end,
-        explicit_nodes=tuple(
-            (node_id, xyz[0], xyz[1], xyz[2])
-            for node_id, xyz in sorted(explicit_nodes_map.items())
-        ),
+        explicit_nodes=fe_nodes,
+        node_source=node_source if fe_nodes else "APDL-Vorschau",
     )

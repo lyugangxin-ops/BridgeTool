@@ -120,10 +120,11 @@ class MeshVariantSelection(QDialog):
     ORIGINAL_BEAMS = 1401
     ORIGINAL_NODES_ESTIMATE = 2421
 
-    def __init__(self, parent=None, *, original_beams=1401, original_nodes=2421):
+    def __init__(self, parent=None, *, original_beams=1401, original_nodes=2421, current_divisions=1):
         super().__init__(parent)
         self.original_beams = original_beams
         self.original_nodes = original_nodes
+        self.current_divisions = current_divisions
         self.setWindowTitle('FE-Netz / Vernetzung')
         _apply_mesh_light_theme(self, 'meshVariantSelection')
         self.setMinimumWidth(440)
@@ -140,12 +141,12 @@ class MeshVariantSelection(QDialog):
 
         control_row = QHBoxLayout()
         control_row.setSpacing(12)
-        control_row.addWidget(QLabel('Elemente je geometrischer Linie', self))
+        control_row.addWidget(QLabel(f'Elemente je Linie (aktuell: {current_divisions})', self))
         control_row.addStretch(1)
         self.division_spin = NoWheelSpinBox(self)
         self.division_spin.setObjectName('meshDivisions')
-        self.division_spin.setRange(2, 4)
-        self.division_spin.setValue(4)
+        self.division_spin.setRange(current_divisions + 1, 64)
+        self.division_spin.setValue(min(64, max(4, current_divisions * 2)))
         self.division_spin.setSuffix('')  # No technical notation such as (h/4).
         self.division_spin.setMinimumWidth(115)
         self.division_spin.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -158,12 +159,12 @@ class MeshVariantSelection(QDialog):
         grid.setContentsMargins(13, 11, 13, 11)
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(9)
-        grid.addWidget(QLabel('Original', self), 0, 1, Qt.AlignRight)
+        grid.addWidget(QLabel('Aktuell', self), 0, 1, Qt.AlignRight)
         grid.addWidget(QLabel('Variante (Soll)', self), 0, 2, Qt.AlignRight)
         grid.addWidget(QLabel('Balkenelemente', self), 1, 0)
         grid.addWidget(QLabel('Knoten', self), 2, 0)
         self.original_beams_label = QLabel(self._format(self.original_beams), self)
-        self.original_nodes_label = QLabel('ca. ' + self._format(self.original_nodes) if self.original_nodes is not None else 'nach Prüfung', self)
+        self.original_nodes_label = QLabel(self._format(self.original_nodes) if self.original_nodes is not None else 'nach Prüfung', self)
         self.variant_beams_label = QLabel(self)
         self.variant_nodes_label = QLabel(self)
         for row, col, widget in (
@@ -191,20 +192,14 @@ class MeshVariantSelection(QDialog):
         footer.addWidget(self.create_button)
         layout.addLayout(footer)
         self.division_spin.valueChanged.connect(self._update_preview)
-        self._update_preview(4)
+        self._update_preview(self.division_spin.value())
 
     def _format(self, value: int) -> str:
         return self._number_locale.toString(int(value))
 
     def _update_preview(self, divisions: int) -> None:
-        self.variant_beams_label.setText(self._format(self.original_beams * divisions))
-        # Approximate node count shown in the original UI. Actual counts are
-        # verified against the MAPDL audit after creating the candidate mesh.
-        if self.original_nodes is None:
-            self.variant_nodes_label.setText('nach Prüfung')
-        else:
-            estimated_nodes = self.original_nodes + (divisions - 1) * (2 * self.original_beams)
-            self.variant_nodes_label.setText('ca. ' + self._format(estimated_nodes))
+        self.variant_beams_label.setText(self._format(self.original_beams // self.current_divisions * divisions))
+        self.variant_nodes_label.setText('nach Prüfung')
 
     def divisions(self) -> int:
         return self.division_spin.value()
