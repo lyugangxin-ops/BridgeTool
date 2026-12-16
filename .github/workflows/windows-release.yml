@@ -153,7 +153,18 @@ jobs:
           Die Testmodelle dienen zur Funktionsprüfung. IBB-Referenzmodell und Forschungsdaten werden nicht verteilt. Die SHA-256-Prüfsumme steht unter Assets bereit.
           NOTES
             # These notes are specific to 3.4.23. Later versions get generic installation notes.
-            if [ "$RELEASE_TAG" != v3.4.23 ]; then
+            if [ "$RELEASE_TAG" = v3.4.24 ]; then
+              cat > release-notes.md <<'NOTES'
+          ## BridgeTool 3.4.24
+
+          - Einstellungsdialog dauerhaft wiederverwendbar, auch nach mehrfachem Schließen.
+          - Kompakte Hinweisdialoge mit inhaltsabhängiger Höhe.
+          - Netzverfeinerung für geeignete eigenständige K/L-Balkenmodelle (BEAM188/189, einheitliche LESIZE, geometrische Lager und ggf. MASS21). Original und Variante werden in getrennten MAPDL-Preprocessing-Läufen geprüft; ungeprüfte Varianten werden nicht freigegeben.
+          - Die ursprüngliche APDL-Datei bleibt unverändert. Kontrollknoten und Dämpfung erneut wählen.
+
+          Windows x64: ZIP vollständig entpacken und BridgeTool.exe starten. ANSYS MAPDL und DPF separat erforderlich. Automatisierter Build und Starttest; reale MAPDL-Ausführung mit lokaler Lizenz nicht in der CI geprüft. Nicht unterstützte Modelle behalten ihr vorhandenes Netz.
+          NOTES
+            elif [ "$RELEASE_TAG" != v3.4.23 ]; then
               printf '# BridgeTool %s\n\nWindows x64: ZIP entpacken und BridgeTool.exe starten. ANSYS MAPDL und DPF separat erforderlich. Automatisierter Build und Starttest bestanden; MAPDL-Rechnung nicht geprüft.\n' "$VERSION" > release-notes.md
             fi
             gh release create "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --target "$SOURCE_SHA" \
@@ -163,7 +174,9 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --json assets -q ".assets[] | select(.name == \"$ZIP\") | .size")" = "$(stat -c %s "$ZIP")"
           test "$(gh release view "$RELEASE_TAG" --json assets -q ".assets[] | select(.name == \"$CHECKSUM\") | .size")" = "$(stat -c %s "$CHECKSUM")"
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
-          if [ "$RELEASE_TAG" = v3.4.23 ] && gh release view v3.4.22 >/dev/null 2>&1; then
+          if [ "$RELEASE_TAG" = v3.4.24 ] && gh release view v3.4.23 >/dev/null 2>&1; then
+            gh release delete v3.4.23 --yes
+          elif [ "$RELEASE_TAG" = v3.4.23 ] && gh release view v3.4.22 >/dev/null 2>&1; then
             # Preserve the old tag and Git history, but replace the public Release/download.
             gh release delete v3.4.22 --yes
           fi

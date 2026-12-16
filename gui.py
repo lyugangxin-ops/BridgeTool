@@ -3315,7 +3315,7 @@ class BridgeToolWindow(QMainWindow):
             self._create_ribbon_command("FE-Netz laden", self._manual_load_model_mesh,
                 tooltip="Tatsächliche FE-Knoten aus MAPDL laden, ohne eine Lösung zu berechnen"),
             self._create_ribbon_command("Netz verfeinern", self._create_mesh_variant,
-                tooltip="Geprüfte FE-Netzvariante des Beispielmodells mit eigener Ergebnisablage erstellen"),
+                tooltip="Geprüfte FE-Netzvariante eines geeigneten Balkenmodells mit eigener Ergebnisablage erstellen"),
         ]
         self.view_toolbar = self._build_view_toolbar()
         return self._create_ribbon_page([
@@ -5095,7 +5095,14 @@ class BridgeToolWindow(QMainWindow):
         self.ribbon_project_label.setToolTip(normalized)
 
     def _show_settings_dialog(self) -> None:
+        existing = getattr(self, "_settings_dialog", None)
+        if existing is not None:
+            self._settings_cleanup_button.setEnabled(not self._solver_ui_locked())
+            existing.exec()
+            return
         dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+        self._settings_dialog = dialog
         dialog.setObjectName("settingsDialog")
         dialog.setWindowTitle("Einstellungen")
         dialog.setModal(True)
@@ -5122,7 +5129,7 @@ class BridgeToolWindow(QMainWindow):
         output_row = QHBoxLayout()
         output_row.setSpacing(8)
 
-        # Die bestehenden Widgets werden temporär in den Dialog eingesetzt.
+        # Die dauerhaft verwendeten Widgets bleiben im wiederverwendbaren Dialog.
         self.output_dir_edit.setParent(output_card)
         output_button = QPushButton("Durchsuchen")
         output_button.clicked.connect(self._browse_output_directory)
@@ -5151,6 +5158,7 @@ class BridgeToolWindow(QMainWindow):
             storage_layout.addWidget(checkbox)
 
         cleanup_button = QPushButton("Ergebnisse bereinigen …")
+        self._settings_cleanup_button = cleanup_button
         cleanup_button.setToolTip("Dateien des aktuellen Lastfalls nach Bestätigung bereinigen.")
         cleanup_button.setEnabled(not self._solver_ui_locked())
         cleanup_button.clicked.connect(dialog.accept)
@@ -8430,7 +8438,7 @@ class BridgeToolWindow(QMainWindow):
         self._update_analysis_scope_controls()
 
     def _create_mesh_variant(self) -> None:
-        from models.mesh_variant import source_text
+        from models.mesh_variant import source_text, preview_counts
         from models.mapdl_runner import bridge_tool_mapdl_is_running, clear_bridge_tool_analysis_stop
         from mesh_variant_dialog import MeshVariantProgress, MeshVariantSelection
         if not self._analysis_edit_allowed() or self._analysis_queue_workers_busy() or bridge_tool_mapdl_is_running():
@@ -8441,11 +8449,11 @@ class BridgeToolWindow(QMainWindow):
             return
         model = Path(self.bridge_model_edit.text().strip())
         try:
-            source_text(model)
+            counts = preview_counts(source_text(model))
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "FE-Netz", str(error))
             return
-        selection = MeshVariantSelection(self)
+        selection = MeshVariantSelection(self, original_beams=counts[0], original_nodes=counts[1])
         if selection.exec() != QDialog.Accepted:
             selection.deleteLater()
             return
@@ -8469,7 +8477,9 @@ class BridgeToolWindow(QMainWindow):
         answer = QMessageBox.question(self, "Netzvariante erstellt",
             f"Original: {original.beams} Balkenelemente / {original.nodes} Knoten\n"
             f"Variante: {refined.beams} Balkenelemente / {refined.nodes} Knoten\n"
-            f"32 MASS21-Anbindungen und Attribute stimmen überein.\n\n{target}\n\n"
+            f"{len(original.masses)} MASS21-Anbindungen und Attribute stimmen überein.\n"
+            + (f"{len(original.supports)} Lagerbedingungen positionsgleich geprüft.\n" if hasattr(original, "supports") else "")
+            + f"\n{target}\n\n"
             "Variante jetzt öffnen? Die alte Auftragsliste wird gesichert und eine neue angelegt. "
             "Kontrollknoten und Rayleigh-Dämpfung müssen neu gewählt werden.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)

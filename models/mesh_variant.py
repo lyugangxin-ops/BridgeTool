@@ -6,6 +6,7 @@ node-number-based MASS21 attachments; a mesh-size edit alone is unsafe.
 from __future__ import annotations
 
 from collections import Counter
+from . import mesh_variant_generic as generic
 from dataclasses import dataclass
 import csv
 import hashlib
@@ -28,13 +29,19 @@ def digest(text: str) -> str:
 def source_text(path: Path) -> str:
     text = Path(path).read_text(encoding='utf-8-sig')
     if digest(text) != SOURCE_SHA:
-        raise ValueError('Die Netzverfeinerung ist für dieses Modell noch nicht freigegeben.\n\nSie ist derzeit auf das unveränderte Referenzmodell bruecke_voll.apdl beschränkt, da die Knotenbezüge und MASS21-Anbindungen dort gesondert geprüft werden.\n\nAndere Modelle können weiterhin mit ihrem vorhandenen Netz berechnet werden.')
+        generic.plan(text)
     return text
+
+
+def preview_counts(text: str) -> tuple[int, int | None]:
+    if digest(text) == SOURCE_SHA:
+        return 1401, 2421
+    return generic.plan(text).beams, None
 
 
 def refined_text(text: str, divisions: int) -> str:
     if digest(text) != SOURCE_SHA:
-        raise ValueError('Nicht freigegebene Modellstruktur.')
+        return generic.refined_text(text, divisions)
     if type(divisions) is not int or not 2 <= divisions <= 4:
         raise ValueError('Bitte 2 bis 4 Elemente je geometrischer Linie wählen.')
     lines = text.splitlines()
@@ -130,6 +137,7 @@ def run_audit(model: Path, folder: Path) -> MeshAudit:
 def create_verified_variant(source: Path, divisions: int, parent: Path) -> tuple[Path,MeshAudit,MeshAudit]:
     source=source.resolve()
     text=source_text(source)
+    plan = None if digest(text) == SOURCE_SHA else generic.plan(text)
     candidate=refined_text(text,divisions)
     parent=parent.resolve()
     if any(p.name.casefold()=='output_analysis' for p in (parent,*parent.parents)):
@@ -141,14 +149,21 @@ def create_verified_variant(source: Path, divisions: int, parent: Path) -> tuple
     original=folder/'original_snapshot.apdl'
     original.write_text(text,encoding='utf-8')
     try:
-        base=run_audit(original,folder/'audit_original')
-        new=run_audit(pending,folder/'audit_variante')
-        compare_audits(base,new,divisions)
+        if plan is None:
+            base=run_audit(original,folder/'audit_original')
+            new=run_audit(pending,folder/'audit_variante')
+            compare_audits(base,new,divisions)
+        else:
+            base=generic.run_audit(text,folder/'audit_original',plan)
+            new=generic.run_audit(candidate,folder/'audit_variante',plan,candidate=True)
+            generic.compare(base,new,plan,divisions)
         target=folder/VARIANT
         pending.rename(target)
-        meta={'original':str(source),'source_sha256':SOURCE_SHA,'model_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),
+        meta={'original':str(source),'source_sha256':digest(text),'model_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),
               'divisions':divisions,'original_beams':base.beams,'beams':new.beams,'original_nodes':base.nodes,'nodes':new.nodes,
-              'mass_count':len(new.masses),'mass_positions_attributes_equal':True}
+              'mass_count':len(new.masses),'mass_positions_attributes_equal':True,
+              'support_positions_equal':bool(plan is not None),
+              'support_constraint_count':len(plan.support_lines) if plan is not None else None}
         (folder/MANIFEST).write_text(json.dumps(meta,indent=2),encoding='utf-8')
         return target,base,new
     except Exception as exc:

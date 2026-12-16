@@ -120,8 +120,10 @@ class MeshVariantSelection(QDialog):
     ORIGINAL_BEAMS = 1401
     ORIGINAL_NODES_ESTIMATE = 2421
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, original_beams=1401, original_nodes=2421):
         super().__init__(parent)
+        self.original_beams = original_beams
+        self.original_nodes = original_nodes
         self.setWindowTitle('FE-Netz / Vernetzung')
         _apply_mesh_light_theme(self, 'meshVariantSelection')
         self.setMinimumWidth(440)
@@ -160,8 +162,8 @@ class MeshVariantSelection(QDialog):
         grid.addWidget(QLabel('Variante (Soll)', self), 0, 2, Qt.AlignRight)
         grid.addWidget(QLabel('Balkenelemente', self), 1, 0)
         grid.addWidget(QLabel('Knoten', self), 2, 0)
-        self.original_beams_label = QLabel(self._format(self.ORIGINAL_BEAMS), self)
-        self.original_nodes_label = QLabel('ca. ' + self._format(self.ORIGINAL_NODES_ESTIMATE), self)
+        self.original_beams_label = QLabel(self._format(self.original_beams), self)
+        self.original_nodes_label = QLabel('ca. ' + self._format(self.original_nodes) if self.original_nodes is not None else 'nach Prüfung', self)
         self.variant_beams_label = QLabel(self)
         self.variant_nodes_label = QLabel(self)
         for row, col, widget in (
@@ -195,11 +197,14 @@ class MeshVariantSelection(QDialog):
         return self._number_locale.toString(int(value))
 
     def _update_preview(self, divisions: int) -> None:
-        self.variant_beams_label.setText(self._format(self.ORIGINAL_BEAMS * divisions))
+        self.variant_beams_label.setText(self._format(self.original_beams * divisions))
         # Approximate node count shown in the original UI. Actual counts are
         # verified against the MAPDL audit after creating the candidate mesh.
-        estimated_nodes = self.ORIGINAL_NODES_ESTIMATE + (divisions - 1) * (2 * self.ORIGINAL_BEAMS)
-        self.variant_nodes_label.setText('ca. ' + self._format(estimated_nodes))
+        if self.original_nodes is None:
+            self.variant_nodes_label.setText('nach Prüfung')
+        else:
+            estimated_nodes = self.original_nodes + (divisions - 1) * (2 * self.original_beams)
+            self.variant_nodes_label.setText('ca. ' + self._format(estimated_nodes))
 
     def divisions(self) -> int:
         return self.division_spin.value()
@@ -229,7 +234,7 @@ class MeshVariantProgress(QDialog):
         self.setWindowFlag(Qt.WindowCloseButtonHint, False)
         self.setModal(True)
         layout = QVBoxLayout(self)
-        label = QLabel('MAPDL vernetzt das Original und die Netzvariante.\nAnschließend werden Elementzahl und MASS21-Anbindungen verglichen.\nEs werden keine Lastfälle berechnet.')
+        label = QLabel('MAPDL vernetzt das Original und die Netzvariante.\nElementzahlen sowie Lager und MASS21-Anbindungen werden modellabhängig geprüft.\nEs werden keine Lastfälle berechnet.')
         label.setWordWrap(True)
         self.setMinimumWidth(420)
         layout.addWidget(label)

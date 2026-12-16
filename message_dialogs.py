@@ -11,7 +11,7 @@ import html
 import re
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QFontMetrics, QTextOption
+from PySide6.QtGui import QFont, QFontMetrics, QTextOption, QTextDocument
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox as QtMessageBox,
     QPushButton, QStyle, QTextEdit, QVBoxLayout, QSizePolicy,
@@ -116,8 +116,15 @@ class MessageDialog(QDialog):
         # Measure the actual laid-out QTextDocument, not a string length estimate.
         # Reserve a scrollbar width up front so long paths wrap safely too.
         text_width = max(100, width - 36 - 40 - 12 - 18)
-        message.document().setTextWidth(text_width)
-        required = int(message.document().size().height() + 8)
+        # A standalone document is not resized by the hidden QTextEdit viewport.
+        # This avoids its default large size hint leaking into short dialogs.
+        measured = QTextDocument()
+        measured.setDefaultFont(message.font())
+        measured.setDefaultTextOption(message.document().defaultTextOption())
+        measured.setDocumentMargin(1)
+        measured.setPlainText(message.toPlainText())
+        measured.setTextWidth(text_width)
+        required = int(measured.size().height() + 10)
         text_height = min(max(48, required), max(100, min(440, screen_height - 230)))
         message.setFixedHeight(text_height)
         content.addWidget(message, 1)
@@ -148,7 +155,8 @@ class MessageDialog(QDialog):
             button.setAutoDefault(True)
             button.setFocus(Qt.FocusReason.OtherFocusReason)
         self.setFixedWidth(width)
-        self.adjustSize()
+        outer.activate()
+        self.setFixedHeight(outer.sizeHint().height())
         # Keep the actual Windows titlebar theming centralized in the main window.
         owner = parent
         while owner is not None:

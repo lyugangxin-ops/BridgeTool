@@ -80,6 +80,7 @@ class MessageLayoutTests(unittest.TestCase):
                 self.assertEqual(dlg.message.toPlainText(), text)
                 self.assertEqual(dlg.message.horizontalScrollBar().maximum(), 0)
                 self.assertEqual(dlg.message.verticalScrollBar().maximum(), 0)
+                self.assertLess(dlg.height(), 280)
                 dlg.close()
 
     def test_long_log_and_paths_are_scrollable(self):
