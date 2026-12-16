@@ -1,6 +1,6 @@
 # BridgeTool
 
-**Version 3.4.22** · Gangxin Lyu
+**Version 3.4.23** · Gangxin Lyu
 
 Python-Anwendung zur automatisierten Erzeugung und Auswertung dynamischer Lastfälle für Eisenbahnbrücken unter Hochgeschwindigkeitsverkehr.
 
@@ -35,6 +35,14 @@ Das ursprüngliche IBB-Referenzmodell und die Forschungsdaten werden nicht über
 
 Die automatisierte Gleiserkennung ist auf gerade, durchgehende Schienenlinien parallel zur globalen X-Achse mit expliziter K-/L-Geometrie ausgelegt. Das bisher verwendete Einheitensystem ist m, kN, t, s, mit positiver Z-Richtung nach unten.
 
+## Version 3.4.23
+
+- Beim Öffnen eines eigenständigen APDL-Modells werden tatsächliche FE-Knoten in einem separaten MAPDL-Hilfslauf ohne SOLVE eingelesen. Unter MODELL → FE-Netz laden kann die Prüfung erneut gestartet werden.
+- Node-ID und Koordinaten stammen aus dem fertig aufgebauten MAPDL-Netz. Die Anzeige nennt ihre Quelle (MAPDL / RST / APDL-Vorschau). Der Modellbaum zeigt die tatsächliche Knotenzahl.
+- Geprüfte Exporte werden modell- und MAPDL-versionsbezogen gespeichert; beim Modellwechsel werden alte Knoten sofort entfernt.
+- Der automatische Hilfslauf ist auf erkannte, eigenständige PREP7-Modelle beschränkt. Wenn MAPDL fehlt, die Datei nicht unterstützt wird oder ein Fehler auftritt, bleibt die APDL-Vorschau verfügbar.
+- Keine Änderung an Netzteilung, Gleisdefinition oder Lastverteilung. Eine tatsächliche MAPDL-Prüfung mit lokaler ANSYS-Lizenz steht noch aus.
+
 ## Version 3.4.22
 
 - Einheitliche Meldungs-, Frage- und Fehlerdialoge in Modell, FE-Netz, Dämpfung, HSLM, LM71, Kontrollknoten und Ergebnisauswertung.
@@ -67,6 +75,6 @@ Weitere Hinweise: [Gleiserkennung](README_Gleiserkennung.txt), [Änderungen in 3
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Die Tests zur Gleiserkennung benötigen keinen MAPDL-Solver. Der Test des IBB-Referenzmodells wird übersprungen, wenn dieses nicht vorliegt. Die interaktive Prüfung auf einem realen Windows-Bildschirm und die MAPDL-Rechnung der Version 3.4.22 stehen noch aus.
+Die Tests zur Gleiserkennung benötigen keinen MAPDL-Solver. Der Test des IBB-Referenzmodells wird übersprungen, wenn dieses nicht vorliegt. Die interaktive Prüfung auf einem realen Windows-Bildschirm und die MAPDL-Rechnung der Version 3.4.23 stehen noch aus.
 
 Die Windows-EXE ist nicht Teil dieses Quellcodepakets. Unter Windows kann mit `BUILD_WINDOWS_LOCAL.bat` und Python 3.11 x64 ein neues Paket gebaut werden. Die bestehende klassische Build-Umgebung bleibt unverändert. Ein erfolgreicher Build ersetzt keine MAPDL-Verifikation.

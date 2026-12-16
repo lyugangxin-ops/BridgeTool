@@ -3796,6 +3796,23 @@ class ResultReaderWorker(QObject):
         self.progress.emit(message, progress)
 
 
+class MeshPreviewWorker(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, model, cache, executable):
+        super().__init__()
+        self.model, self.cache, self.executable = model, cache, executable
+
+    @Slot()
+    def run(self):
+        try:
+            from models.mesh_preview import load_mesh
+            self.finished.emit(load_mesh(self.model, self.cache, self.executable))
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
 class BridgeToolController(QObject):
     acceleration_decision_requested = Signal(object)
 
@@ -3869,6 +3886,9 @@ class BridgeToolController(QObject):
         self._auto_scan_restore_fine_speed: float | None = None
         self._active_auto_scan_parameters: dict = {}
 
+        self._mesh_preview_thread: Optional[QThread] = None
+        self._mesh_preview_worker = None
+        self._mesh_preview_message = ""
         self._result_thread: Optional[QThread] = None
         self._result_worker: Optional[ResultReaderWorker] = None
         self._lm71_queue_thread = None
@@ -3886,6 +3906,97 @@ class BridgeToolController(QObject):
         set_shutdown_handler = getattr(self.window, "set_shutdown_handler", None)
         if callable(set_shutdown_handler):
             set_shutdown_handler(self.shutdown_for_exit)
+
+    def load_model_mesh(self, *, manual=False):
+        """Asynchronous, exclusive MAPDL preprocessing; no analysis is queued."""
+        model_text = self.window.bridge_model_edit.text().strip()
+        model = Path(model_text)
+        if not model_text or not model.is_file():
+            return
+        if self.window._solver_ui_locked() or bridge_tool_mapdl_is_running():
+            if manual:
+                self.window.set_status("Bitte laufenden Vorgang zuerst beenden.", None)
+            elif self._mesh_preview_thread is None:
+                self.window.set_mesh_preview_status("APDL-Vorschau · FE-Netz später laden")
+            return
+        # A modeless studio or node scan can start its own worker. Do not
+        # start an automatic solver session while either is open.
+        studio = self._grafikstudio_dialog
+        scan = self._node_scan_dialog
+        if ((studio is not None and not studio._close_pending)
+                or (scan is not None and (scan.worker is not None or scan.isVisible()))):
+            if manual:
+                self.window.set_status("Bitte Grafikstudio/Kontrollknoten zuerst schließen.", None)
+            else:
+                self.window.set_mesh_preview_status("APDL-Vorschau · FE-Netz später laden")
+            return
+        if not Path(CONFIG.mapdl_executable).is_file():
+            self.window.set_mesh_preview_status("MAPDL nicht verfügbar · APDL-Vorschau")
+            if manual:
+                self.window.append_log("FE-Knoten: MAPDL nicht verfügbar.")
+            return
+        base = self.window.output_dir_edit.text().strip() or str(model.resolve().parent)
+        cache = project_result_root(base) / "_cache" / "mesh_preview"
+        self._mesh_preview_message = ""
+        self._mesh_preview_model = model.resolve()
+        self._mesh_path_widget_states = [(widget, widget.isEnabled()) for widget in
+                                         (self.window.bridge_model_edit, self.window.output_dir_edit)]
+        for widget, _ in self._mesh_path_widget_states:
+            widget.setEnabled(False)
+        thread = QThread(self)
+        worker = MeshPreviewWorker(model.resolve(), cache, CONFIG.mapdl_executable)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._mesh_preview_finished)
+        worker.failed.connect(self._mesh_preview_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._clear_mesh_preview_thread)
+        thread.finished.connect(thread.deleteLater)
+        self._mesh_preview_thread, self._mesh_preview_worker = thread, worker
+        self.window.set_busy(True)
+        self.window.set_mesh_preview_status("FE-Knoten werden mit MAPDL ermittelt …")
+        self.window.set_status("FE-Netz wird eingelesen (ohne Lösungsberechnung) …", None)
+        thread.start()
+
+    @Slot(object)
+    def _mesh_preview_finished(self, result):
+        from models.mesh_preview import source_sha
+        try:
+            current = Path(self.window.bridge_model_edit.text().strip()).resolve()
+            if current != result.model or source_sha(current) != result.source_sha:
+                self._mesh_preview_message = "FE-Netz verworfen: Modell wurde geändert."
+                return
+            self.window.set_real_fe_nodes(result.nodes, source="MAPDL")
+            self._mesh_preview_message = f"{len(result.nodes)} echte FE-Knoten geladen" + (" (Cache)" if result.cached else " (MAPDL)")
+        except (OSError, ValueError) as error:
+            self._mesh_preview_message = f"FE-Netzprüfung: {error}"
+
+    @Slot(str)
+    def _mesh_preview_failed(self, error):
+        self._mesh_preview_message = "FE-Netzprüfung nicht verfügbar · APDL-Vorschau"
+        self.window.set_mesh_preview_status(self._mesh_preview_message)
+        self.window.append_log(f"FE-Knoten: {error}")
+
+    @Slot()
+    def _clear_mesh_preview_thread(self):
+        self._mesh_preview_thread = self._mesh_preview_worker = None
+        self.window.set_busy(False)
+        for widget, enabled in self._mesh_path_widget_states:
+            widget.setEnabled(enabled)
+        message = self._mesh_preview_message or "FE-Netzprüfung beendet."
+        if Path(self.window.bridge_model_edit.text().strip()).resolve() != self._mesh_preview_model:
+            self.window._inspect_current_model()
+
+        self.window.append_log(message)
+        self.window.set_status(message, 0)
+
+    def _mesh_preview_busy(self):
+        if self._mesh_preview_thread is None:
+            return False
+        self.window.set_status("FE-Netz wird eingelesen. Bitte kurz warten.", None)
+        return True
 
     def _queued_analysis_outcome(self, outcome: str) -> None:
         notify = getattr(self.window, "_queued_analysis_outcome", None)
@@ -3954,6 +4065,8 @@ class BridgeToolController(QObject):
         self.window.set_busy(False); self.window.set_analysis_running(False)
 
     def open_lm71(self) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             return
         threads = (self._mapdl_thread, self._auto_scan_thread, self._modal_thread, self._result_thread, self._lm71_queue_thread)
@@ -3976,6 +4089,8 @@ class BridgeToolController(QObject):
         dialog.deleteLater()
 
     def open_grafikstudio(self) -> None:
+        if self._mesh_preview_busy():
+            return
         previous = self._grafikstudio_dialog
         if previous is not None and not previous._close_pending:
             from window_controls import restore_window
@@ -4009,6 +4124,10 @@ class BridgeToolController(QObject):
         No ANSYS license service is stopped.  Ending the MAPDL process tree is
         sufficient for the checked-out solver license to be returned.
         """
+        if self._mesh_preview_thread is not None:
+            self.window.append_log("FE-Netzprüfung läuft. Bitte nach ihrem Ende erneut schließen (max. 120 s).")
+            self.window.set_status("FE-Netzprüfung läuft – bitte kurz warten.", None)
+            return False
         scan = getattr(self, '_node_scan_dialog', None)
         if scan is not None and scan.worker is not None:
             scan._cancel()
@@ -4187,6 +4306,8 @@ class BridgeToolController(QObject):
 
     @Slot(dict)
     def run_modal_analysis(self, parameters: dict) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             return
         if self._modal_thread is not None:
@@ -4239,6 +4360,8 @@ class BridgeToolController(QObject):
 
     @Slot(int, str)
     def open_mode_shape(self, mode: int, result_directory: str) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             return
         if bridge_tool_mapdl_is_running():
@@ -5107,6 +5230,8 @@ class BridgeToolController(QObject):
 
     @Slot(dict)
     def run_auto_speed_scan(self, parameters: dict) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             return
         if self._mapdl_thread is not None or self._auto_scan_thread is not None:
@@ -5376,6 +5501,8 @@ class BridgeToolController(QObject):
 
     @Slot(dict)
     def run_hslm_a_batch_analysis(self, parameters: dict) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             return
         """Startet die frei gewählte Zug-/Geschwindigkeitsserie nacheinander."""
@@ -5568,6 +5695,8 @@ class BridgeToolController(QObject):
 
     @Slot(dict)
     def run_mapdl(self, parameters: dict) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             return
         if self._mapdl_thread is not None or self._auto_scan_thread is not None:
@@ -6281,6 +6410,8 @@ class BridgeToolController(QObject):
             self._on_results_failed(f"{type(error).__name__}: {error}")
 
     def _read_results_impl(self, parameters: dict) -> None:
+        if self._mesh_preview_busy():
+            return
         if self._grafikstudio_busy():
             self.window.append_log("Ergebnislesen blockiert: Grafikstudio arbeitet noch.")
             self._queued_analysis_outcome("Fehler")
@@ -6600,18 +6731,23 @@ class BridgeToolController(QObject):
         )
 
         # Exakt denselben FE-Mesh wie MAPDL/DPF in der Modellansicht verwenden.
-        if hasattr(self.window, "set_real_fe_nodes"):
-            self.window.set_real_fe_nodes(summary.mesh_nodes)
-            if summary.mesh_nodes:
-                self.window.append_log(
-                    f"{len(summary.mesh_nodes)} echte FE-Knoten direkt aus "
-                    "der RST in die Modellansicht übernommen."
-                )
-            else:
-                self.window.append_log(
-                    "RST-Knotenkoordinaten konnten nicht übernommen werden; "
-                    "die Modellansicht verwendet die APDL-Vorschau."
-                )
+        if hasattr(self.window, "set_real_fe_nodes") and summary.mesh_nodes:
+            # For an imported result, trust its own source metadata, not the
+            # currently selected GUI model. If the source cannot be established,
+            # keep the model view independent of the imported result.
+            try:
+                current = Path(self.window.bridge_model_edit.text().strip()).resolve()
+                metadata = case_metadata(Path(summary.rst_file).parent, Path(summary.rst_file))
+                source = metadata.get("source_model")
+                if not source and cache_parameters and not cache_parameters.get("open_existing_result"):
+                    source = cache_parameters.get("bridge_model")
+                if (source and Path(source).resolve() == current and current.is_file()
+                        and current.stat().st_mtime <= Path(summary.rst_file).stat().st_mtime
+                        and not self.window.has_mapdl_mesh()):
+                    self.window.set_real_fe_nodes(summary.mesh_nodes, source="RST")
+                    self.window.append_log(f"{len(summary.mesh_nodes)} echte FE-Knoten aus der RST übernommen.")
+            except (OSError, ValueError):
+                pass
 
         try:
             self._last_result_signature = self._rst_signature(
@@ -7508,6 +7644,8 @@ class BridgeToolController(QObject):
 
     @Slot()
     def open_current_result_in_mapdl(self) -> None:
+        if self._mesh_preview_busy():
+            return
         """Öffnet den aktuell eingelesenen RST-Lastfall interaktiv in MAPDL /POST1."""
         if self._grafikstudio_busy():
             return
@@ -7732,6 +7870,8 @@ class BridgeToolController(QObject):
         self.window.set_status(f"Δt-Konvergenz · {label} angezeigt", 100)
 
     def open_beam_scope(self):
+        if self._mesh_preview_busy():
+            return
         if self.window._solver_ui_locked() or self._grafikstudio_busy():
             self.window._show_compact_message(QMessageBox.Warning, "Schnittgrößen", "Bitte laufende Berechnung oder Auswertung zuerst beenden.")
             return
@@ -7753,6 +7893,8 @@ class BridgeToolController(QObject):
             self.window._show_compact_message(QMessageBox.Warning, "Schnittgrößen", str(exc))
 
     def open_node_speed_scan(self):
+        if self._mesh_preview_busy():
+            return
         previous = getattr(self, '_node_scan_dialog', None)
         if previous is not None and (previous.worker is not None or previous.isVisible()):
             from window_controls import restore_window

@@ -299,11 +299,15 @@ class ModelGeometryPreview(QWidget):
         self.catalog_preview = False
         self._fe_nodes_visible = True
         self._rst_fe_nodes: tuple[tuple[int, float, float, float], ...] = ()
+        self._fe_node_source = ""
         self._load_hover_items: list[tuple[QPointF, float, str]] = []
         self._hovered_load_label: tuple[QPointF, str] | None = None
 
     def set_inspection(self, inspection: ModelInspection | None) -> None:
         self.inspection = inspection
+        self.clear_rst_fe_nodes()
+        self._hovered_load_label = None
+        self._load_hover_items = []
         self.clear_beam_selection()
         self.reset_view()
         self.update()
@@ -351,13 +355,18 @@ class ModelGeometryPreview(QWidget):
         nodes: tuple[tuple[int, float, float, float], ...] | list[
             tuple[int, float, float, float]
         ],
+        *, source: str = "RST",
     ) -> None:
-        """Setzt die exakten Node-IDs/Koordinaten aus der berechneten RST."""
+        """Setzt exakte Node-IDs und Koordinaten aus MAPDL oder RST."""
         self._rst_fe_nodes = tuple(nodes or ())
+        self._fe_node_source = source if self._rst_fe_nodes else ""
+        self._hovered_load_label = None
+        self._load_hover_items = []
         self.update()
 
     def clear_rst_fe_nodes(self) -> None:
         self._rst_fe_nodes = ()
+        self._fe_node_source = ""
         self.update()
 
     def clear_load_state(self) -> None:
@@ -492,21 +501,33 @@ class ModelGeometryPreview(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.fillRect(self.rect(), QColor("#F4F4F4"))
         painter.setPen(QColor("#5B5B5B"))
-        if self.inspection is None or not self.inspection.keypoints:
+        if self.inspection is None:
             painter.drawText(self.rect(), Qt.AlignCenter, "APDL-Modell auswählen")
             return
 
         points = self.inspection.keypoints
+        # The real mesh can contain nodes beyond the geometric keypoints,
+        # or a model can define nodes without any keypoints at all.
+        node_xyz = [tuple(n[1:]) for n in self._rst_fe_nodes]
+        if not node_xyz and not points:
+            node_xyz = [xyz for _, xyz in self.inspection.visual_fe_nodes]
+        extent = list(points.values()) + node_xyz
+        if not extent:
+            painter.drawText(self.rect(), Qt.AlignCenter, "Keine Geometrie / FE-Knoten verfügbar")
+            return
         center = tuple(
-            (min(p[i] for p in points.values()) + max(p[i] for p in points.values())) / 2
+            (min(p[i] for p in extent) + max(p[i] for p in extent)) / 2
             for i in range(3)
         )
         rotated = {
             key: self._rotate(tuple(value[i] - center[i] for i in range(3)))
             for key, value in points.items()
         }
-        px = [p[0] for p in rotated.values()]
-        py = [p[1] for p in rotated.values()]
+        rotated_extent = list(rotated.values()) + [
+            self._rotate(tuple(value[i] - center[i] for i in range(3))) for value in node_xyz
+        ]
+        px = [p[0] for p in rotated_extent]
+        py = [p[1] for p in rotated_extent]
         span_x = max(max(px) - min(px), 1e-9)
         span_y = max(max(py) - min(py), 1e-9)
 
@@ -605,7 +626,7 @@ class ModelGeometryPreview(QWidget):
                             point,
                             7.0,
                             (
-                                f"Node {node_id}  |  "
+                                f"Node {node_id} ({self._fe_node_source})  |  "
                                 f"x={nx:.3f}, y={ny:.3f}, z={nz:.3f} m"
                             ),
                         )
@@ -617,13 +638,13 @@ class ModelGeometryPreview(QWidget):
 
                     if node_id is not None:
                         label = (
-                            f"Node {node_id}  |  "
+                            f"Node {node_id} (APDL)  |  "
                             f"x={xyz[0]:.3f}, y={xyz[1]:.3f}, "
                             f"z={xyz[2]:.3f} m"
                         )
                     else:
                         label = (
-                            "FE-Knoten (vor MAPDL)  |  "
+                            "FE-Knoten (APDL-Vorschau)  |  "
                             f"x={xyz[0]:.3f}, y={xyz[1]:.3f}, "
                             f"z={xyz[2]:.3f} m"
                         )
@@ -2590,6 +2611,13 @@ class BridgeToolWindow(QMainWindow):
         self._damping_calibration = None
         self._damping_model_hash = ""
         self._model_preview_widgets: list[ModelGeometryPreview] = []
+        self._mesh_preview_timer = QTimer(self)
+        self._mesh_preview_timer.setSingleShot(True)
+        self._mesh_preview_timer.setInterval(300)
+        self._mesh_preview_timer.timeout.connect(self._auto_load_model_mesh)
+        self._real_mesh_source = ""
+        self._mesh_preview_status = ""
+
         self._modal_result_directory = ""
         self._shutdown_handler: Callable[[], bool] | None = None
         self._modal_characteristics_by_mode: dict[int, ModeCharacteristic] = {}
@@ -3017,7 +3045,7 @@ class BridgeToolWindow(QMainWindow):
             painter.setBrush(Qt.NoBrush)
             line((16,3),(28,10),(28,23),(16,30),(4,23),(4,10),(16,3))
             line((4,10),(16,17),(28,10)); line((16,17),(16,30))
-        elif t == "fe-knoten":
+        elif t in ("fe-knoten", "fe-netz laden"):
             for a,b in (((5,5),(27,27)),((27,5),(5,27)),((5,5),(27,5)),((5,27),(27,27)),((5,5),(5,27)),((27,5),(27,27))):
                 line(a,b)
             painter.setBrush(QColor(color))
@@ -3284,6 +3312,8 @@ class BridgeToolWindow(QMainWindow):
             self._create_ribbon_command("Modell öffnen", self._browse_bridge_model),
             self._create_ribbon_command("Neu einlesen", self._inspect_current_model,
                 tooltip="Aktuell gewählte APDL-Modelldatei erneut einlesen und Modellansicht sowie Modelldaten aktualisieren"),
+            self._create_ribbon_command("FE-Netz laden", self._manual_load_model_mesh,
+                tooltip="Tatsächliche FE-Knoten aus MAPDL laden, ohne eine Lösung zu berechnen"),
             self._create_ribbon_command("Netz verfeinern", self._create_mesh_variant,
                 tooltip="Geprüfte FE-Netzvariante des Beispielmodells mit eigener Ergebnisablage erstellen"),
         ]
@@ -4807,7 +4837,7 @@ class BridgeToolWindow(QMainWindow):
         controller = getattr(self, "controller", None)
         if getattr(self, "_queue_active", False) or (controller is not None and any(
                 getattr(controller, name, None) is not None for name in
-                ("_mapdl_thread", "_auto_scan_thread", "_result_thread", "_modal_thread", "_lm71_queue_thread"))):
+                ("_mapdl_thread", "_auto_scan_thread", "_result_thread", "_modal_thread", "_lm71_queue_thread", "_mesh_preview_thread"))):
             self.set_status("Bitte laufenden Vorgang zuerst beenden.", None)
             self.append_log("Lastfallwechsel nicht möglich: laufender Vorgang.")
             return False
@@ -5389,18 +5419,64 @@ class BridgeToolWindow(QMainWindow):
         self,
         info: ModelInspection | None,
     ) -> None:
+        self._real_mesh_source = ""
+        self._mesh_preview_status = ""
         for preview in self._model_preview_widgets:
             preview.set_inspection(info)
+
+    def has_mapdl_mesh(self):
+        return self._real_mesh_source == "MAPDL"
+
+    def set_mesh_preview_status(self, message):
+        self._mesh_preview_status = str(message)
+        self.model_navigator_tree.setToolTip(self.model_warning_label.text() + "\n" + self._mesh_preview_status)
+        group = self._model_tree_groups["FE-Netz"]
+        for index in range(group.childCount()):
+            item = group.child(index)
+            if item.text(0).startswith("FE-Knoten: "):
+                item.setText(0, "FE-Knoten: " + self._mesh_preview_status)
+                item.setToolTip(0, self._mesh_preview_status)
+                return
+        item = QTreeWidgetItem(group, ["FE-Knoten: " + self._mesh_preview_status])
+        item.setToolTip(0, self._mesh_preview_status)
+
+    def _auto_load_model_mesh(self):
+        if getattr(self, "_queue_closing", False):
+            return
+        if QApplication.activeModalWidget() is not None:
+            self._mesh_preview_timer.start()
+            return
+        controller = getattr(self, "controller", None)
+        if controller is not None:
+            controller.load_model_mesh()
+
+    def _manual_load_model_mesh(self):
+        self._mesh_preview_timer.stop()
+        controller = getattr(self, "controller", None)
+        if controller is not None:
+            controller.load_model_mesh(manual=True)
 
     def set_real_fe_nodes(
         self,
         nodes: tuple[tuple[int, float, float, float], ...] | list[
             tuple[int, float, float, float]
         ],
+        *, source: str = "RST",
     ) -> None:
-        """Übernimmt exakt die FE-Knoten aus einer gelesenen RST-Datei."""
+        """Übernimmt exakt die FE-Knoten des aktuellen Modells."""
+        self._real_mesh_source = source if nodes else ""
         for preview in self._model_preview_widgets:
-            preview.set_rst_fe_nodes(nodes)
+            preview.set_rst_fe_nodes(nodes, source=source)
+        if nodes:
+            label = f"{len(nodes)} echte Knoten ({source})"
+            group = self._model_tree_groups["Knoten & Elemente"]
+            for index in range(group.childCount()):
+                item = group.child(index)
+                if item.text(0).startswith("Knoten: "):
+                    item.setText(0, "Knoten: " + label)
+                    item.setToolTip(0, label)
+                    break
+            self.set_mesh_preview_status(label)
 
     def _build_shared_model_preview_card(
         self,
@@ -5883,6 +5959,9 @@ class BridgeToolWindow(QMainWindow):
                 inspection = inspect_apdl_model(path)
             if preview.inspection is not inspection:
                 preview.set_inspection(inspection)
+                main = self.model_geometry_preview
+                if main.inspection is inspection and main._rst_fe_nodes:
+                    preview.set_rst_fe_nodes(main._rst_fe_nodes, source=main._fe_node_source)
             if key == "LM71":
                 rails = build_rails(parse_apdl_keypoints(path), resolve_rail_coordinates(path, track))
                 self._catalog_lm71_rails = tuple(rails)
@@ -6018,7 +6097,7 @@ class BridgeToolWindow(QMainWindow):
         controller = getattr(self, "controller", None)
         return controller is not None and any(
             getattr(controller, name, None) is not None for name in
-            ("_mapdl_thread", "_auto_scan_thread", "_result_thread", "_modal_thread", "_lm71_queue_thread"))
+            ("_mapdl_thread", "_auto_scan_thread", "_result_thread", "_modal_thread", "_lm71_queue_thread", "_mesh_preview_thread"))
 
     def _start_analysis_queue(self, *, only_task_id=None):
         if getattr(self, "_queue_active", False) or self._analysis_queue_workers_busy() or not self.analysis_start_button.isEnabled():
@@ -8453,7 +8532,7 @@ class BridgeToolWindow(QMainWindow):
         return True
 
     def _browse_bridge_model(self) -> None:
-        if getattr(self, "_queue_active", False):
+        if self._solver_ui_locked():
             self.set_status("Bitte laufende Auftragsliste zuerst beenden.", None)
             return
         current_model = self.bridge_model_edit.text().strip()
@@ -8591,9 +8670,10 @@ class BridgeToolWindow(QMainWindow):
         return self._show_track_detection()
 
     def _inspect_current_model(self) -> None:
-        if getattr(self, "_queue_active", False):
+        if self._solver_ui_locked():
             self.set_status("Bitte laufende Auftragsliste zuerst beenden.", None)
             return
+        self._mesh_preview_timer.stop()
         model_path = self.bridge_model_edit.text().strip()
         self._refresh_track_choices()
         self.model_page_path.setText(model_path)
@@ -8671,6 +8751,8 @@ class BridgeToolWindow(QMainWindow):
             "  ·  ".join(info.warnings) if info.warnings else "Modellprüfung ohne Hinweis abgeschlossen."
         )
         self.model_navigator_tree.setToolTip(self.model_warning_label.text() + "\nKategorie anklicken; Modellname per Doppelklick ändern.")
+        self.set_mesh_preview_status("APDL-Vorschau · echte Knoten werden eingelesen")
+        self._mesh_preview_timer.start()
 
     def _on_modal_run_clicked(self) -> None:
         parameters = self.collect_parameters(ignore_damping=True)
@@ -9053,6 +9135,7 @@ class BridgeToolWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         # A modal close confirmation must not launch another queued task.
         self._queue_closing = True
+        self._mesh_preview_timer.stop()
         if self._shutdown_handler is not None:
             try:
                 if not bool(self._shutdown_handler()):

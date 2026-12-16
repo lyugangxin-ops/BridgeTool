@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title BridgeTool 3.4.22 - Windows x64 Build
-set "VERSION=3.4.22"
+title BridgeTool 3.4.23 - Windows x64 Build
+set "VERSION=3.4.23"
 if not exist ".buildvenv\Scripts\python.exe" (
   py -3.11 -m venv .buildvenv
   if errorlevel 1 goto failed
