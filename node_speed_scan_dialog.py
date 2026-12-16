@@ -6,7 +6,8 @@ from PySide6.QtCore import QThread, Signal, Qt, QUrl, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QComboBox, QLineEdit, QDoubleSpinBox, QPushButton, QProgressBar, QPlainTextEdit,
-    QFileDialog, QMessageBox, QFrame, QWidget, QScrollArea, QTabWidget, QListWidget, QMenu)
+    QFileDialog, QFrame, QWidget, QScrollArea, QTabWidget, QListWidget, QMenu)
+from message_dialogs import MessageBox as QMessageBox
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from input_controls import NoWheelComboBox, NoWheelDoubleSpinBox

@@ -134,25 +134,25 @@ jobs:
             cat > release-notes.md <<'NOTES'
           ## Windows-Programm (64 Bit)
 
-          1. Unter **Assets** die Datei `BridgeTool_3.4.21_Windows_x64.zip` herunterladen.
+          1. Unter **Assets** die Datei `BridgeTool_3.4.22_Windows_x64.zip` herunterladen.
           2. Das gesamte ZIP in einen beschreibbaren Ordner entpacken.
           3. `BridgeTool.exe` starten. `BridgeTool_worker.exe` und `_internal` nicht verschieben.
 
-          ## Änderungen in 3.4.21
+          ## Änderungen in 3.4.22
 
-          - Einheitlicher Modellwechsel-Dialog mit vollständigem Zeilenumbruch und deutschen Schaltflächen.
-          - Automatische Gleiserkennung weiterhin verfügbar; zusätzliche manuelle Definition mit Y/Z-Koordinaten und optionaler X-Endpunktprüfung.
-          - Prüfvorschau der vorhandenen Schienen und modellbezogene Speicherung der bestätigten Zuordnung.
-          - Unverändertes APDL-Ausgangsmodell und unverändertes Lastverteilungsverfahren.
+          - Einheitliche Meldungs-, Warnungs-, Fehler- und Bestätigungsdialoge mit vollständigem Zeilenumbruch.
+          - Lange Texte und Pfade sind scrollbar und auswählbar; deutsche Schaltflächen.
+          - Klarer Hinweis: Netzverfeinerung derzeit nur für das geprüfte Referenzmodell.
+          - Automatische und manuelle Gleisdefinition unverändert; keine Änderung der Lastverteilung oder Solverlogik.
 
           ## Voraussetzungen und Prüfung
 
-          ANSYS MAPDL, ein kompatibler DPF-Server und die erforderliche ANSYS-Lizenz sind separat erforderlich. Das Windows-Paket ist kein signierter Installer. Die automatisierten Quellcodetests, der GUI-Start und beide Worker-Einstiegspunkte wurden vor Veröffentlichung geprüft. Eine interaktive Windows-Prüfung der neuen Dialoge und eine MAPDL-Numerikprüfung stehen noch aus.
+          ANSYS MAPDL, ein kompatibler DPF-Server und die erforderliche ANSYS-Lizenz sind separat erforderlich. Das Windows-Paket ist kein signierter Installer. Die automatisierten Quellcode- und Qt-Dialogtests, der GUI-Start und beide Worker-Einstiegspunkte wurden vor Veröffentlichung geprüft. Eine interaktive Windows-Prüfung der neuen Dialoge und eine MAPDL-Numerikprüfung stehen noch aus.
 
           Die Testmodelle dienen zur Funktionsprüfung. IBB-Referenzmodell und Forschungsdaten werden nicht verteilt. Die SHA-256-Prüfsumme steht unter Assets bereit.
           NOTES
-            # These notes are specific to 3.4.21. Later versions get generic installation notes.
-            if [ "$RELEASE_TAG" != v3.4.21 ]; then
+            # These notes are specific to 3.4.22. Later versions get generic installation notes.
+            if [ "$RELEASE_TAG" != v3.4.22 ]; then
               printf '# BridgeTool %s\n\nWindows x64: ZIP entpacken und BridgeTool.exe starten. ANSYS MAPDL und DPF separat erforderlich. Automatisierter Build und Starttest bestanden; MAPDL-Rechnung nicht geprüft.\n' "$VERSION" > release-notes.md
             fi
             gh release create "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --target "$SOURCE_SHA" \
@@ -162,7 +162,7 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --json assets -q ".assets[] | select(.name == \"$ZIP\") | .size")" = "$(stat -c %s "$ZIP")"
           test "$(gh release view "$RELEASE_TAG" --json assets -q ".assets[] | select(.name == \"$CHECKSUM\") | .size")" = "$(stat -c %s "$CHECKSUM")"
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
-          if [ "$RELEASE_TAG" = v3.4.21 ] && gh release view v3.4.20 >/dev/null 2>&1; then
+          if [ "$RELEASE_TAG" = v3.4.22 ] && gh release view v3.4.21 >/dev/null 2>&1; then
             # Preserve the old tag and Git history, but replace the public Release/download.
-            gh release delete v3.4.20 --yes
+            gh release delete v3.4.21 --yes
           fi

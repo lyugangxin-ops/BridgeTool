@@ -63,7 +63,6 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QMainWindow,
-    QMessageBox,
     QMenu,
     QPlainTextEdit,
     QProgressBar,
@@ -83,6 +82,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from message_dialogs import MessageBox as QMessageBox, choose_message, standard_message
 
 
 class AnalysisTaskTree(QTreeWidget):
@@ -6597,167 +6597,21 @@ class BridgeToolWindow(QMainWindow):
         return page
 
 
-    def _message_icon_pixmap(self, icon, size: int = 44) -> QPixmap:
-        # QMessageBox selbst liefert plattformkonform genau dasselbe Symbol,
-        # ohne von versionsabhängigen QStyle-Enum-Namen abhängig zu sein.
-        probe = QMessageBox(self)
-        probe.setIcon(icon)
-        pixmap = probe.iconPixmap()
-        if pixmap.isNull():
-            return QPixmap()
-        return pixmap.scaled(
-            size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation
-        )
-
     def _show_compact_message(
-        self,
-        icon,
-        title: str,
-        text: str,
-        *,
-        rich_text: bool = False,
+        self, icon, title: str, text: str, *, rich_text: bool = False,
         max_text_width: int = 520,
     ) -> int:
-        """Einheitlich ausgerichtete Meldung mit sauberem Zeilenumbruch."""
-        display_text = str(text)
-
-        if rich_text:
-            import html as _html
-            import re as _re
-
-            display_text = _re.sub(r"(?i)<br\s*/?>", "\n", display_text)
-            display_text = _re.sub(r"(?i)</p\s*>", "\n", display_text)
-            display_text = _re.sub(r"<[^>]+>", "", display_text)
-            display_text = _html.unescape(display_text)
-
-        active_window = QApplication.activeWindow()
-        dialog = QDialog(active_window or self)
-        dialog.setObjectName("compactMessageDialog")
-        dialog.setWindowTitle(title)
-        dialog.setModal(True)
-        dialog.setStyleSheet(
-            "QDialog#compactMessageDialog { background: #FFFFFF; color: #111111; }"
-            "QDialog#compactMessageDialog QLabel { background: transparent; color: #111111; font-size: 11px; }"
-            "QDialog#compactMessageDialog QPushButton { background: #FFFFFF; color: #111111; "
-            "border: 1px solid #C8CDD6; border-radius: 8px; padding: 4px 14px; font-weight: 600; }"
-            "QDialog#compactMessageDialog QPushButton:hover { background: #F2F4F7; border-color: #AAB1BC; }"
-            "QDialog#compactMessageDialog QPushButton:pressed { background: #E8EBF0; }"
-        )
-
-        outer = QVBoxLayout(dialog)
-        outer.setContentsMargins(22, 20, 20, 18)
-        outer.setSpacing(14)
-
-        content = QHBoxLayout()
-        content.setSpacing(16)
-        content.setAlignment(Qt.AlignTop)
-
-        icon_label = QLabel()
-        icon_label.setPixmap(self._message_icon_pixmap(icon, 44))
-        icon_label.setFixedSize(48, 48)
-        icon_label.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-        content.addWidget(icon_label, 0, Qt.AlignTop)
-
-        text_label = QLabel(display_text)
-        text_label.setWordWrap(True)
-        text_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        text_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        text_width = max(400, min(int(max_text_width), 620))
-        text_label.setMinimumWidth(text_width)
-        text_label.setMaximumWidth(text_width)
-        text_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
-        content.addWidget(text_label, 1, Qt.AlignTop)
-        outer.addLayout(content)
-
-        button_row = QHBoxLayout()
-        button_row.setContentsMargins(0, 2, 0, 0)
-        button_row.addStretch(1)
-        ok_button = QPushButton("OK")
-        ok_button.setObjectName("primaryButton")
-        ok_button.setDefault(True)
-        ok_button.setFixedSize(112, 36)
-        ok_button.clicked.connect(dialog.accept)
-        button_row.addWidget(ok_button)
-        outer.addLayout(button_row)
-
-        dialog.setMinimumWidth(text_width + 110)
-        dialog.setMaximumWidth(text_width + 150)
-        QTimer.singleShot(0, lambda: self._apply_dark_title_bar(dialog))
-        dialog.exec()
-        return int(QMessageBox.Ok)
+        return int(standard_message(self, title, text, icon,
+                                    max_text_width=max_text_width, rich_text=rich_text).value)
 
     def _show_dark_question(
-        self,
-        title: str,
-        text: str,
-        *,
-        confirm_label: str = "Ja",
-        cancel_label: str = "Nein",
-        icon = QMessageBox.Warning,
+        self, title: str, text: str, *, confirm_label: str = "Ja",
+        cancel_label: str = "Nein", icon=QMessageBox.Warning,
     ) -> QMessageBox.StandardButton:
-        """Bestätigung mit derselben sauberen Anordnung wie Informationsfenster."""
-        active_window = QApplication.activeWindow()
-        dialog = QDialog(active_window or self)
-        dialog.setObjectName("compactMessageDialog")
-        dialog.setWindowTitle(title)
-        dialog.setModal(True)
-        dialog.setStyleSheet(
-            "QDialog#compactMessageDialog { background: #FFFFFF; color: #111111; }"
-            "QDialog#compactMessageDialog QLabel { background: transparent; color: #111111; font-size: 11px; }"
-            "QDialog#compactMessageDialog QPushButton { background: #FFFFFF; color: #111111; "
-            "border: 1px solid #C8CDD6; border-radius: 8px; padding: 4px 14px; font-weight: 600; }"
-            "QDialog#compactMessageDialog QPushButton:hover { background: #F2F4F7; border-color: #AAB1BC; }"
-            "QDialog#compactMessageDialog QPushButton:pressed { background: #E8EBF0; }"
-        )
-
-        outer = QVBoxLayout(dialog)
-        outer.setContentsMargins(22, 20, 20, 18)
-        outer.setSpacing(14)
-        content = QHBoxLayout()
-        content.setSpacing(16)
-        content.setAlignment(Qt.AlignTop)
-
-        icon_label = QLabel()
-        icon_label.setPixmap(self._message_icon_pixmap(icon, 44))
-        icon_label.setFixedSize(48, 48)
-        icon_label.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-        content.addWidget(icon_label, 0, Qt.AlignTop)
-
-        text_label = QLabel(str(text))
-        text_label.setWordWrap(True)
-        text_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        text_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        text_label.setFixedWidth(460)
-        text_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
-        text_label.setMinimumHeight(max(48, text_label.heightForWidth(460)))
-        content.addWidget(text_label, 1, Qt.AlignTop)
-        outer.addLayout(content)
-
-        result = {"value": QMessageBox.No}
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
-        yes_button = QPushButton(confirm_label)
-        yes_button.setObjectName("primaryButton")
-        yes_button.setMinimumSize(112, 36)
-        no_button = QPushButton(cancel_label)
-        no_button.setObjectName("primaryButton")
-        no_button.setDefault(True)
-        no_button.setMinimumSize(112, 36)
-
-        def choose(value):
-            result["value"] = value
-            dialog.accept()
-
-        yes_button.clicked.connect(lambda: choose(QMessageBox.Yes))
-        no_button.clicked.connect(lambda: choose(QMessageBox.No))
-        button_row.addWidget(yes_button)
-        button_row.addWidget(no_button)
-        outer.addLayout(button_row)
-
-        dialog.setFixedWidth(588)
-        QTimer.singleShot(0, lambda: self._apply_dark_title_bar(dialog))
-        dialog.exec()
-        return QMessageBox.StandardButton(result["value"])
+        return choose_message(self, title, text, icon=icon,
+                              choices=((QMessageBox.Yes, confirm_label),
+                                       (QMessageBox.No, cancel_label)),
+                              default=QMessageBox.No, reject=QMessageBox.No)
 
     def _update_model_overlay_info(
         self,
@@ -13534,45 +13388,6 @@ class BridgeToolWindow(QMainWindow):
 
             QPushButton#primaryButton:pressed {
                 background: #E5E5E5;
-            }
-
-            QMessageBox {
-                background: #FFFFFF;
-            }
-
-            QMessageBox QLabel {
-                background: transparent;
-                color: #000000;
-                font-size: 11px;
-                min-width: 220px;
-                max-width: 460px;
-            }
-
-            QMessageBox QPushButton {
-                min-width: 68px;
-                min-height: 28px;
-                padding: 2px 10px;
-                background: #FFFFFF;
-                color: #000000;
-                border: 1px solid #C9CED8;
-                border-radius: 7px;
-                font-size: 10.5px;
-                font-weight: 600;
-            }
-
-            QMessageBox QPushButton:hover {
-                background: #F2F4F8;
-                border-color: #AEB5C2;
-            }
-
-            QMessageBox QPushButton:pressed {
-                background: #E7EAF0;
-            }
-
-            QMessageBox QPushButton:default {
-                background: #FFFFFF;
-                color: #000000;
-                border: 1px solid #9A9A9A;
             }
 
             QPlainTextEdit {

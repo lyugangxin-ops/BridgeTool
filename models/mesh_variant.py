@@ -28,7 +28,7 @@ def digest(text: str) -> str:
 def source_text(path: Path) -> str:
     text = Path(path).read_text(encoding='utf-8-sig')
     if digest(text) != SOURCE_SHA:
-        raise ValueError('Netzverfeinerung ist derzeit nur für das unveränderte Beispielmodell bruecke_voll.apdl freigegeben. Bitte das Originalmodell öffnen.')
+        raise ValueError('Die Netzverfeinerung ist für dieses Modell noch nicht freigegeben.\n\nSie ist derzeit auf das unveränderte Referenzmodell bruecke_voll.apdl beschränkt, da die Knotenbezüge und MASS21-Anbindungen dort gesondert geprüft werden.\n\nAndere Modelle können weiterhin mit ihrem vorhandenen Netz berechnet werden.')
     return text
 
 

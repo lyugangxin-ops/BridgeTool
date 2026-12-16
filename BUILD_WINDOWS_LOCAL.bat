@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title BridgeTool 3.4.21 - Windows x64 Build
-set "VERSION=3.4.21"
+title BridgeTool 3.4.22 - Windows x64 Build
+set "VERSION=3.4.22"
 if not exist ".buildvenv\Scripts\python.exe" (
   py -3.11 -m venv .buildvenv
   if errorlevel 1 goto failed
@@ -17,11 +17,11 @@ if errorlevel 1 goto failed
 "%PY%" -m unittest discover -s tests -v
 if errorlevel 1 goto failed
 set "BRIDGETOOL_SOURCE=%CD%"
-"%PY%" -m PyInstaller --noconfirm --clean --distpath dist_3421 --workpath pyinstaller-work_3421 packaging\BridgeTool.spec
+"%PY%" -m PyInstaller --noconfirm --clean --distpath dist_3422 --workpath pyinstaller-work_3422 packaging\BridgeTool.spec
 if errorlevel 1 goto failed
-"%PY%" packaging\smoke_test.py dist_3421\BridgeTool %VERSION%
+"%PY%" packaging\smoke_test.py dist_3422\BridgeTool %VERSION%
 if errorlevel 1 goto failed
-"%PY%" packaging\package_windows.py dist_3421\BridgeTool . release-assets %VERSION%
+"%PY%" packaging\package_windows.py dist_3422\BridgeTool . release-assets %VERSION%
 if errorlevel 1 goto failed
 echo Fertig: release-assets\BridgeTool_%VERSION%_Windows_x64.zip
 pause

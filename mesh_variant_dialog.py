@@ -230,6 +230,8 @@ class MeshVariantProgress(QDialog):
         self.setModal(True)
         layout = QVBoxLayout(self)
         label = QLabel('MAPDL vernetzt das Original und die Netzvariante.\nAnschließend werden Elementzahl und MASS21-Anbindungen verglichen.\nEs werden keine Lastfälle berechnet.')
+        label.setWordWrap(True)
+        self.setMinimumWidth(420)
         layout.addWidget(label)
         progress = QProgressBar(self)
         progress.setRange(0, 0)

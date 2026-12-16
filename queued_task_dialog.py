@@ -9,9 +9,10 @@ from models.time_step_preview import preview_stations, preview_dt, format_dt_ran
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QFrame, QLayout, QSizePolicy,
+    QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QFrame, QLayout, QSizePolicy,
     QTabWidget, QVBoxLayout, QWidget, QGridLayout,
 )
+from message_dialogs import MessageBox as QMessageBox
 
 
 class QueuedTaskDialog(QDialog):

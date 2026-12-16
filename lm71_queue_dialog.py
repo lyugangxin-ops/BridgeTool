@@ -2,8 +2,9 @@
 from PySide6.QtCore import Qt, QRectF, QSize
 from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
-    QDialogButtonBox, QMessageBox, QFrame, QRadioButton, QButtonGroup, QScrollArea,
+    QDialogButtonBox, QFrame, QRadioButton, QButtonGroup, QScrollArea,
     QWidget, QLineEdit, QPushButton)
+from message_dialogs import MessageBox as QMessageBox
 from models.lm71_queue import reference_fingerprint, archive_signature, parse_nodes
 from models.lm71_lastfalls import list_lastfalls
 from models.lm71_sections import parse_sections
@@ -188,7 +189,12 @@ class LM71QueueDialog(QDialog):
         scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame); scroll.setMaximumHeight(150); self.archive_layout.addWidget(scroll)
         w=QWidget(); w.setStyleSheet('background:#FFFFFF;'); scroll.setWidget(w); ll=QVBoxLayout(w); ll.setContentsMargins(1,1,1,1); ll.setSpacing(2)
         try: cases=list_lastfalls(self.output,self.model)
-        except (ValueError,OSError) as exc: cases=[]; ll.addWidget(QLabel(str(exc)))
+        except (ValueError,OSError) as exc:
+            cases=[]
+            error_label=QLabel(str(exc))
+            error_label.setWordWrap(True)
+            error_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            ll.addWidget(error_label)
         for case in cases:
             c=PlainCheckBox(case.label); c.setMinimumHeight(26); c.setEnabled(not (case.blocked or case.model_warning)); c.setToolTip(case.blocked or case.model_warning or str(case.rst)); c.setChecked(c.isEnabled() and str(case.rst) in selected); ll.addWidget(c); self.archive_boxes.append((case,c))
         if not cases: ll.addWidget(QLabel('Keine vorhandenen Referenzlastfälle.'))

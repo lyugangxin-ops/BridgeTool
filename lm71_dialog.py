@@ -6,10 +6,10 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QMessageBox,
-    QHeaderView, QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
+    QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
     QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QAbstractItemView, QWidget,
 )
+from message_dialogs import MessageBox as QMessageBox
 
 from workflow_widgets import WorkflowComboBox, themed_spin_box
 from models.lm71 import LM71Request, dynamic_factor, run_lm71, validate

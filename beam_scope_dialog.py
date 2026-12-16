@@ -6,7 +6,8 @@ from PySide6.QtCore import Qt, QThread, Signal, QSettings
 from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
     QGridLayout, QLabel, QComboBox, QLineEdit, QListWidget, QListWidgetItem,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QPushButton,
-    QProgressBar, QMessageBox, QFileDialog, QFrame, QButtonGroup, QDialogButtonBox, QWidget)
+    QProgressBar, QFileDialog, QFrame, QButtonGroup, QDialogButtonBox, QWidget)
+from message_dialogs import MessageBox as QMessageBox
 from input_controls import NoWheelComboBox
 from models.beam_scope import (read_model_lines, read_extrema_multi, result_rows, export_rows,
     parse_ids, PRESETS, DEFAULT_SCOPES, DECK_SCOPES, MODE_LABELS, scope_counts, scope_label, parse_bounds, preview_count, bounds_text, RULE_LABELS, selection_args, preview_keys, read_preview_keys)

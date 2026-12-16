@@ -17,7 +17,8 @@ from typing import Optional
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QApplication
+from PySide6.QtWidgets import QFileDialog, QApplication
+from message_dialogs import MessageBox as QMessageBox, choose_message
 
 from models.damping import damping_compatible, model_digest
 from models.speed_search import finite_value, required_metric
@@ -7085,40 +7086,26 @@ class BridgeToolController(QObject):
         safe_bytes = sum(p.stat().st_size for p in safe_files if p.exists())
         rst_bytes = sum(p.stat().st_size for p in rst_files if p.exists())
 
-        box = QMessageBox(self.window)
-        box.setIcon(QMessageBox.Question)
-        box.setWindowTitle("Ergebnisse bereinigen")
-        box.setText(
-            "Welche Dateien sollen im aktuell geladenen Lastfallordner entfernt werden?"
-        )
-        box.setInformativeText(
+        clicked = choose_message(
+            self.window, "Ergebnisse bereinigen",
+            "Welche Dateien sollen im aktuell geladenen Lastfallordner entfernt werden?\n\n"
             f"Ordner: {case_directory}\n\n"
             f"Sicher bereinigen: {len(safe_files)} Datei(en), "
             f"{self._human_file_size(safe_bytes)}\n"
             "  löscht nur DB / LOG / OUT\n\n"
             f"Archivieren: zusätzlich {len(rst_files)} RST-Datei(en), "
             f"{self._human_file_size(rst_bytes)}\n"
-            "  Excel / CSV / JSON / APDL / Δt-Cache bleiben erhalten."
+            "  Excel / CSV / JSON / APDL / Δt-Cache bleiben erhalten.",
+            choices=(("safe", "Sicher bereinigen"),
+                     ("archive", "Archivieren (RST löschen)"),
+                     ("cancel", "Abbrechen")),
+            default="cancel", reject="cancel", icon=QMessageBox.Question,
+            max_text_width=620,
         )
-        safe_button = box.addButton(
-            "Sicher bereinigen",
-            QMessageBox.AcceptRole,
-        )
-        archive_button = box.addButton(
-            "Archivieren (RST löschen)",
-            QMessageBox.DestructiveRole,
-        )
-        cancel_button = box.addButton(
-            "Abbrechen",
-            QMessageBox.RejectRole,
-        )
-        box.setDefaultButton(safe_button)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked is cancel_button or clicked is None:
+        if clicked == "cancel":
             return
 
-        archive = clicked is archive_button
+        archive = clicked == "archive"
         files_to_delete = list(safe_files)
         if archive:
             confirm = QMessageBox.warning(

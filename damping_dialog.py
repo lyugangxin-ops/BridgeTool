@@ -3,7 +3,8 @@ from __future__ import annotations
 import math
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
     QFrame, QTableWidget, QTableWidgetItem, QHeaderView,
-    QDialogButtonBox, QMessageBox, QAbstractItemView)
+    QDialogButtonBox, QAbstractItemView)
+from message_dialogs import MessageBox as QMessageBox
 from gui import PlainCheckBox
 from workflow_widgets import WorkflowComboBox, themed_spin_box
 from models.damping import RayleighDamping
