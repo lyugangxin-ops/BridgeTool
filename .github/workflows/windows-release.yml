@@ -9,23 +9,25 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing source release tag, e.g. v3.4.20"
-        required: true
-        default: "v3.4.20"
+        description: "Optional existing source tag; empty builds the selected commit"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-release-${{ inputs.tag || 'v3.4.20' }}
+  group: windows-release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 35
+    outputs:
+      release_tag: ${{ steps.version.outputs.tag }}
+      source_sha: ${{ steps.version.outputs.sha }}
     env:
-      RELEASE_TAG: ${{ inputs.tag || 'v3.4.20' }}
       PYTHONUTF8: '1'
     steps:
       - name: Checkout build configuration
@@ -33,12 +35,23 @@ jobs:
         with:
           path: build-config
           persist-credentials: false
-      - name: Checkout exact source release
+      - name: Checkout exact source commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.tag || github.sha }}
           path: source
           persist-credentials: false
+      - name: Determine source version and commit
+        id: version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path source/main.py -Pattern '^APP_VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$'
+          if (!$match) { throw 'No source version in main.py' }
+          $tag = 'v' + $match.Matches[0].Groups[1].Value
+          $sha = (git -C source rev-parse HEAD).Trim()
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -92,7 +105,8 @@ jobs:
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || 'v3.4.20' }}
+      RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+      SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -100,11 +114,55 @@ jobs:
         with:
           name: BridgeTool-Windows-x64
           path: release-assets
-      - name: Verify the archive and attach it to the existing release
+      - name: Verify and publish the Windows package
         shell: bash
         run: |
           set -euo pipefail
           cd release-assets
           sha256sum -c *.sha256
-          gh release view "$RELEASE_TAG"
-          gh release upload "$RELEASE_TAG" *.zip *.sha256
+          VERSION="${RELEASE_TAG#v}"
+          ZIP="BridgeTool_${VERSION}_Windows_x64.zip"
+          CHECKSUM="$ZIP.sha256"
+          test -f "$ZIP"
+          test -f "$CHECKSUM"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # Never change an existing release to point to a different commit.
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+            gh release upload "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --clobber
+            gh release edit "$RELEASE_TAG" --latest
+          else
+            cat > release-notes.md <<'NOTES'
+          ## Windows-Programm (64 Bit)
+
+          1. Unter **Assets** die Datei `BridgeTool_3.4.21_Windows_x64.zip` herunterladen.
+          2. Das gesamte ZIP in einen beschreibbaren Ordner entpacken.
+          3. `BridgeTool.exe` starten. `BridgeTool_worker.exe` und `_internal` nicht verschieben.
+
+          ## Änderungen in 3.4.21
+
+          - Einheitlicher Modellwechsel-Dialog mit vollständigem Zeilenumbruch und deutschen Schaltflächen.
+          - Automatische Gleiserkennung weiterhin verfügbar; zusätzliche manuelle Definition mit Y/Z-Koordinaten und optionaler X-Endpunktprüfung.
+          - Prüfvorschau der vorhandenen Schienen und modellbezogene Speicherung der bestätigten Zuordnung.
+          - Unverändertes APDL-Ausgangsmodell und unverändertes Lastverteilungsverfahren.
+
+          ## Voraussetzungen und Prüfung
+
+          ANSYS MAPDL, ein kompatibler DPF-Server und die erforderliche ANSYS-Lizenz sind separat erforderlich. Das Windows-Paket ist kein signierter Installer. Die automatisierten Quellcodetests, der GUI-Start und beide Worker-Einstiegspunkte wurden vor Veröffentlichung geprüft. Eine interaktive Windows-Prüfung der neuen Dialoge und eine MAPDL-Numerikprüfung stehen noch aus.
+
+          Die Testmodelle dienen zur Funktionsprüfung. IBB-Referenzmodell und Forschungsdaten werden nicht verteilt. Die SHA-256-Prüfsumme steht unter Assets bereit.
+          NOTES
+            # These notes are specific to 3.4.21. Later versions get generic installation notes.
+            if [ "$RELEASE_TAG" != v3.4.21 ]; then
+              printf '# BridgeTool %s\n\nWindows x64: ZIP entpacken und BridgeTool.exe starten. ANSYS MAPDL und DPF separat erforderlich. Automatisierter Build und Starttest bestanden; MAPDL-Rechnung nicht geprüft.\n' "$VERSION" > release-notes.md
+            fi
+            gh release create "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --target "$SOURCE_SHA" \
+              --title "BridgeTool $VERSION – Windows x64 und Quellcode" --notes-file release-notes.md --latest
+          fi
+          # Before retiring the old download, confirm that both assets arrived at full size.
+          test "$(gh release view "$RELEASE_TAG" --json assets -q ".assets[] | select(.name == \"$ZIP\") | .size")" = "$(stat -c %s "$ZIP")"
+          test "$(gh release view "$RELEASE_TAG" --json assets -q ".assets[] | select(.name == \"$CHECKSUM\") | .size")" = "$(stat -c %s "$CHECKSUM")"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          if [ "$RELEASE_TAG" = v3.4.21 ] && gh release view v3.4.20 >/dev/null 2>&1; then
+            # Preserve the old tag and Git history, but replace the public Release/download.
+            gh release delete v3.4.20 --yes
+          fi

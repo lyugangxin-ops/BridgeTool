@@ -27,7 +27,7 @@ from models.config import CONFIG
 
 
 APP_NAME: Final[str] = "BridgeTool"
-APP_VERSION = "3.4.20"
+APP_VERSION = "3.4.21"
 ORGANIZATION_NAME: Final[str] = "BridgeTool Project"
 
 

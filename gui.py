@@ -6690,8 +6690,12 @@ class BridgeToolWindow(QMainWindow):
         self,
         title: str,
         text: str,
+        *,
+        confirm_label: str = "Ja",
+        cancel_label: str = "Nein",
+        icon = QMessageBox.Warning,
     ) -> QMessageBox.StandardButton:
-        """Ja/Nein-Dialog mit derselben sauberen Anordnung wie Informationsfenster."""
+        """Bestätigung mit derselben sauberen Anordnung wie Informationsfenster."""
         active_window = QApplication.activeWindow()
         dialog = QDialog(active_window or self)
         dialog.setObjectName("compactMessageDialog")
@@ -6714,7 +6718,7 @@ class BridgeToolWindow(QMainWindow):
         content.setAlignment(Qt.AlignTop)
 
         icon_label = QLabel()
-        icon_label.setPixmap(self._message_icon_pixmap(QMessageBox.Warning, 44))
+        icon_label.setPixmap(self._message_icon_pixmap(icon, 44))
         icon_label.setFixedSize(48, 48)
         icon_label.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
         content.addWidget(icon_label, 0, Qt.AlignTop)
@@ -6723,21 +6727,22 @@ class BridgeToolWindow(QMainWindow):
         text_label.setWordWrap(True)
         text_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         text_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        text_label.setMinimumWidth(460)
-        text_label.setMaximumWidth(540)
+        text_label.setFixedWidth(460)
+        text_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        text_label.setMinimumHeight(max(48, text_label.heightForWidth(460)))
         content.addWidget(text_label, 1, Qt.AlignTop)
         outer.addLayout(content)
 
         result = {"value": QMessageBox.No}
         button_row = QHBoxLayout()
         button_row.addStretch(1)
-        yes_button = QPushButton("Ja")
+        yes_button = QPushButton(confirm_label)
         yes_button.setObjectName("primaryButton")
-        yes_button.setFixedSize(96, 34)
-        no_button = QPushButton("Nein")
+        yes_button.setMinimumSize(112, 36)
+        no_button = QPushButton(cancel_label)
         no_button.setObjectName("primaryButton")
         no_button.setDefault(True)
-        no_button.setFixedSize(96, 34)
+        no_button.setMinimumSize(112, 36)
 
         def choose(value):
             result["value"] = value
@@ -6749,7 +6754,7 @@ class BridgeToolWindow(QMainWindow):
         button_row.addWidget(no_button)
         outer.addLayout(button_row)
 
-        dialog.setMinimumWidth(570)
+        dialog.setFixedWidth(588)
         QTimer.singleShot(0, lambda: self._apply_dark_title_bar(dialog))
         dialog.exec()
         return QMessageBox.StandardButton(result["value"])
@@ -8634,16 +8639,20 @@ class BridgeToolWindow(QMainWindow):
                 if not self._analysis_edit_allowed() or self._analysis_queue_workers_busy():
                     self.set_status("Bitte laufende Analyse zuerst beenden.", None)
                     return
-                if QMessageBox.question(self, "Netzprojekt wechseln", "Alte Aufträge werden gesichert und nicht auf das andere Netz übertragen. Fortfahren?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                if self._show_dark_question("Netzprojekt wechseln",
+                        "Die bisherigen Aufträge werden gesichert. Sie werden nicht auf das andere Netz übertragen.\n\nNetzprojekt jetzt wechseln?",
+                        confirm_label="Wechseln", cancel_label="Abbrechen", icon=QMessageBox.Question) != QMessageBox.Yes:
                     return
                 if self._switch_mesh_project(target, target.parent):
                     self._ensure_track_confirmation()
                 return
             normalized_path = str(Path(file_path))
             if current is not None and current != target and self._analysis_tasks:
-                if QMessageBox.question(self, "Modell wechseln",
-                        "Aufträge des bisherigen Modells werden gesichert. Für das neue Modell wird eine neue Auftragsliste und ein eigener Ausgabeordner angelegt. Fortfahren?",
-                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                if self._show_dark_question("Modell wechseln",
+                        "Die Aufträge des bisherigen Modells werden gesichert.\n"
+                        "Das neue Modell erhält eine eigene Auftragsliste und einen eigenen Ausgabeordner.\n\n"
+                        "Modell jetzt wechseln?",
+                        confirm_label="Wechseln", cancel_label="Abbrechen", icon=QMessageBox.Question) != QMessageBox.Yes:
                     return
                 new_output = target.parent / (target.stem + "_BridgeTool")
                 new_output.mkdir(parents=True, exist_ok=True)
@@ -8694,11 +8703,13 @@ class BridgeToolWindow(QMainWindow):
             return False
         path = self.bridge_model_edit.text().strip()
         if not path or not Path(path).is_file():
-            QMessageBox.warning(self, "Gleiserkennung", "Bitte zuerst ein gültiges APDL-Modell auswählen.")
+            self._show_compact_message(QMessageBox.Warning, "Gleiserkennung", "Bitte zuerst ein gültiges APDL-Modell auswählen.")
             return False
         try:
             from track_detection_dialog import TrackDetectionDialog
             dialog = TrackDetectionDialog(self,path)
+            self._apply_analysis_dialog_theme(dialog)
+            QTimer.singleShot(0,lambda:self._apply_dark_title_bar(dialog))
             if dialog.exec() != QDialog.Accepted:
                 return False
             self._refresh_track_choices()
@@ -8710,7 +8721,7 @@ class BridgeToolWindow(QMainWindow):
                 self.append_log(f"Gleis {i}: {pair.label}")
             return True
         except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "Gleiserkennung", str(error))
+            self._show_compact_message(QMessageBox.Warning, "Gleiserkennung", str(error))
             return False
 
     def _ensure_track_confirmation(self):
@@ -8721,7 +8732,7 @@ class BridgeToolWindow(QMainWindow):
             if confirmed:
                 return True
         except (OSError,ValueError) as error:
-            QMessageBox.warning(self,"Gleiserkennung",str(error))
+            self._show_compact_message(QMessageBox.Warning,"Gleiserkennung",str(error))
             return False
         return self._show_track_detection()
 

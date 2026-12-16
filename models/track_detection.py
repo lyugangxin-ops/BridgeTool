@@ -80,7 +80,7 @@ def _integer(value):
 
 
 @lru_cache(maxsize=12)
-def _detect(raw: bytes):
+def _scan(raw: bytes):
     points, lines, sections, labels = {}, {}, {}, {}
     selected = None  # None means ALL
     next_line = 1
@@ -178,7 +178,7 @@ def _detect(raw: bytes):
                     todo.append(b); ids.add(i)
             ordered = sorted(chain, key=lambda a: points[a][0])
             xs = tuple(round(points[a][0],9) for a in ordered)
-            if (len(xs)<2 or xs[-1]-xs[0]<0.7*span or len(ids)!=len(xs)-1
+            if (len(xs)<2 or len(ids)!=len(xs)-1
                     or any(b-a<=GEOM_TOL for a,b in zip(xs,xs[1:]))
                     or any(not any(b==q for b,i in adjacency[p]) for p,q in zip(ordered, ordered[1:]))):
                 continue
@@ -192,21 +192,71 @@ def _detect(raw: bytes):
             named = (0 not in sec and all(re.search(r'rail|schien',labels.get(s,''),re.I) for s in sec))
             keys = tuple(tuple(sorted(tuple(round(v,4) for v in points[k]) for k in lines[i])) for i in ids)
             candidates.append(RailCandidate(y,z,xs,sec,named,keys))
+    return tuple(candidates), span
+
+
+@lru_cache(maxsize=12)
+def _automatic_pairs(raw):
+    rails, span = _scan(raw)
+    eligible = [r for r in rails if r.stations[-1]-r.stations[0] >= 0.7*span]
     result = []
-    for a in candidates:
-        for b in candidates:
+    for a in eligible:
+        for b in eligible:
             if not GAUGE_MIN <= b.y-a.y <= GAUGE_MAX or abs(a.z-b.z)>GEOM_TOL:
                 continue
             if a.stations != b.stations:
                 continue
             result.append(TrackCandidate(a,b))
-    if not result:
-        raise TrackDetectionError('Keine durchgehenden, parallelen Schienenpaare mit gleichen X-Stationen und 1,40–1,60 m Abstand erkannt.')
     return tuple(sorted(result, key=lambda p:(p.left.y,p.left.z,p.right.y)))
 
 
+def automatic_candidates(path):
+    """Unlike candidates(), an empty result permits manual definition."""
+    return _automatic_pairs(Path(path).read_bytes())
+
+
 def candidates(path):
-    return _detect(Path(path).read_bytes())
+    pairs = automatic_candidates(path)
+    if not pairs:
+        raise TrackDetectionError('Keine durchgehenden, parallelen Schienenpaare mit gleichen X-Stationen und 1,40–1,60 m Abstand erkannt.')
+    return pairs
+
+
+def _rail_at(rails, y, z):
+    if not all(math.isfinite(v) for v in (y,z)):
+        raise TrackDetectionError('Bitte endliche Koordinaten eingeben.')
+    matches = [r for r in rails if abs(r.y-y)<=GEOM_TOL and abs(r.z-z)<=GEOM_TOL]
+    if len(matches) != 1:
+        raise TrackDetectionError(
+            f'Bei Y={y:g} m, Z={z:g} m wurde keine eindeutige, durchgehende X-Schienenlinie gefunden. '
+            'Bitte Koordinaten, Linienverbindungen und Einheit prüfen.')
+    return matches[0]
+
+
+def _manual_pair(rails, coordinates, x_bounds=None):
+    if len(coordinates)!=2 or any(len(row)!=2 for row in coordinates):
+        raise TrackDetectionError('Genau zwei Y-/Z-Koordinatenpaare erforderlich.')
+    a,b = sorted((_rail_at(rails,float(y),float(z)) for y,z in coordinates),key=lambda r:r.y)
+    if b.y-a.y <= GEOM_TOL or abs(a.z-b.z)>GEOM_TOL:
+        raise TrackDetectionError('Zwei verschiedene parallele Schienen auf gleicher Z-Höhe wählen.')
+    if a.stations != b.stations:
+        raise TrackDetectionError('Beide Schienen müssen dieselben X-Stationen besitzen.')
+    if x_bounds is not None:
+        x0,x1 = map(float,x_bounds)
+        if not (math.isfinite(x0) and math.isfinite(x1) and x0<x1):
+            raise TrackDetectionError('X-Anfang und X-Ende müssen gültig und aufsteigend sein.')
+        if abs(a.stations[0]-x0)>GEOM_TOL or abs(a.stations[-1]-x1)>GEOM_TOL:
+            raise TrackDetectionError(
+                f'Erkannte Schienenlänge: X = {a.stations[0]:g} bis {a.stations[-1]:g} m. '
+                'Eine Teilstrecke derselben Schienenlinie ist derzeit nicht zulässig.')
+    return TrackCandidate(a,b)
+
+
+def manual_candidate(path, y1, y2, z, *, x_bounds=None):
+    """Validate actual complete K/L chains; bypass only automatic gauge/span filters."""
+    rails, _ = _scan(Path(path).read_bytes())
+    return _manual_pair(rails, ((y1,z),(y2,z)), x_bounds)
+
 
 
 def recommended(pairs):
@@ -226,15 +276,15 @@ def _sidecar(path):
     return path.with_name(path.name + '.bridgetool-tracks.json')
 
 
-def _validated_selection(pairs, coords):
-    by_coords = {tuple(p.coordinates):p for p in pairs}
+def _validated_selection(rails, coords):
     found, used = [], set()
     for entry in coords:
-        key = tuple(tuple(float(v) for v in row) for row in entry)
-        if key not in by_coords or any(c in used for c in key):
+        pair = _manual_pair(rails, entry)
+        key = tuple(pair.coordinates)
+        if any(c in used for c in key):
             raise TrackDetectionError('Gleisauswahl ungültig oder Schienen mehrfach zugeordnet.')
         used.update(key)
-        found.append(by_coords[key])
+        found.append(pair)
     if not found:
         raise TrackDetectionError('Bitte mindestens ein Gleis bestätigen.')
     return tuple(sorted(found, key=lambda p:(p.left.y,p.left.z,p.right.y)))
@@ -244,14 +294,14 @@ def selection(path):
     """Return (selected/proposed pairs, confirmed). No file writes."""
     path = Path(path)
     raw = path.read_bytes()
-    pairs = _detect(raw)
+    pairs = _automatic_pairs(raw)
     digest = hashlib.sha256(raw).hexdigest()
     if _sidecar(path).is_file():
         try:
             data = json.loads(_sidecar(path).read_text(encoding='utf-8'))
             if data.get('model_sha256') == digest:
-                return _validated_selection(pairs,data['tracks']), True
-        except (OSError,ValueError,KeyError,TypeError):
+                return _validated_selection(_scan(raw)[0],data['tracks']), True
+        except (OSError,ValueError,KeyError,TypeError,OverflowError):
             pass
     if digest == REFERENCE_SHA:
         # The supplied thesis model has four independently verified rails.
@@ -265,7 +315,7 @@ def selection(path):
 def confirm(path, pairs):
     path = Path(path)
     raw = path.read_bytes()
-    selected = _validated_selection(_detect(raw),[p.coordinates for p in pairs])
+    selected = _validated_selection(_scan(raw)[0],[p.coordinates for p in pairs])
     data = {'model_sha256':hashlib.sha256(raw).hexdigest(),
             'tracks':[p.coordinates for p in selected]}
     # Atomic write, no modification of the original APDL.
