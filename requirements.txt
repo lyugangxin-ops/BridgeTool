@@ -1,0 +1,7 @@
+PySide6
+numpy
+matplotlib
+openpyxl
+Pillow
+ansys-dpf-core
+# Optional: ansys-mapdl-core (for Grafikstudio's PyMAPDL path)
